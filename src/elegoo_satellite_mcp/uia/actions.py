@@ -1,0 +1,1204 @@
+"""Controlled Windows UIA macro actions for ELEGOO SatelLite."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from elegoo_satellite_mcp.config import AppConfig
+from elegoo_satellite_mcp.uia.selectors import SELECTORS
+from elegoo_satellite_mcp.uia.state import read_live_plate_state
+from elegoo_satellite_mcp.uia.window import (
+    check_uipi_mismatch,
+    ensure_restored,
+    enumerate_satellite_hwnds,
+    find_main_window,
+    inspect_open_dialogs,
+)
+
+SUPPORTED_IMPORT_EXTENSIONS: frozenset[str] = frozenset(
+    {".stl", ".3mf", ".obj", ".ply", ".stp", ".step", ".off", ".elesat", ".goo"}
+)
+
+PLACEMENT_RADIO_MAP: dict[str, str] = {
+    "original": "Original",
+    "auto": "Automatic",
+    "bottom": "Automatic Bottom Placement",
+    "bottom_center": "Bottom Placement & Centering",
+}
+
+
+def dismiss_modal_dialog(button_name: str = "") -> dict[str, Any]:
+    """Dismiss an open SatelLite modal dialog (`VoxMessageBox`, `DialogVDTComplete`, `#32770`)."""
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    ctrl, meta = find_main_window()
+    if ctrl is None or meta is None:
+        return {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
+
+    pid = meta["pid"]
+    dialogs = inspect_open_dialogs(ctrl, pid)
+    if not dialogs:
+        return {"ok": True, "dismissed": False, "message": "No open modal dialogs found."}
+
+    # 1. Check top-level Win32 dialogs (#32770)
+    for hw in enumerate_satellite_hwnds():
+        if hw["pid"] == pid and hw["class_name"] != SELECTORS.main_window_class:
+            dlg = auto.ControlFromHandle(hw["hwnd"])
+            if dlg is not None:
+                if button_name:
+                    btn = dlg.ButtonControl(searchDepth=6, Name=button_name)
+                    if btn.Exists(0.3, 0):
+                        btn.GetInvokePattern().Invoke()
+                        time.sleep(0.4)
+                        return {"ok": True, "dismissed": True, "dialog": hw["title"], "clicked": button_name}
+                dlg.SendKeys("{Esc}")
+                time.sleep(0.4)
+                return {"ok": True, "dismissed": True, "dialog": hw["title"], "clicked": "Escape"}
+
+    # 2. Check Qt child WindowControls (VoxMessageBox, DialogVDTComplete, CustomInfoDialog)
+    for child in ctrl.GetChildren():
+        cls = child.ClassName or ""
+        if cls in ("MainWindowFrame", "DockWidgetBottomPlane", "Dialog2dNest"):
+            continue
+        if child.ControlTypeName == "WindowControl":
+            if button_name:
+                target_btn = child.ButtonControl(searchDepth=10, Name=button_name)
+                if target_btn.Exists(0.3, 0):
+                    target_btn.GetInvokePattern().Invoke()
+                    time.sleep(0.4)
+                    return {"ok": True, "dismissed": True, "dialog": cls, "clicked": button_name}
+            # Try titlebar close QPushButton first (e.g. DialogVDTComplete)
+            close_btn = child.ButtonControl(searchDepth=7, ClassName="QPushButton")
+            if close_btn.Exists(0.3, 0):
+                close_btn.GetInvokePattern().Invoke()
+                time.sleep(0.4)
+                return {"ok": True, "dismissed": True, "dialog": cls, "clicked": "QPushButton(Close)"}
+            child.SendKeys("{Esc}")
+            time.sleep(0.4)
+            return {"ok": True, "dismissed": True, "dialog": cls, "clicked": "Escape"}
+
+    return {"ok": False, "error": "Unable to dismiss open modal dialog.", "dialogs": dialogs}
+
+
+def select_printer_profile(config: AppConfig, printer_name: str) -> dict[str, Any]:
+    """Switch the active printer profile in `BasicInfoDockWidget`."""
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    return _select_basic_info_combo(
+        config=config,
+        main_ctrl=ctrl,
+        combo_index=0,
+        target_name=printer_name,
+        field_label="printer",
+    )
+
+
+def select_resin_profile(config: AppConfig, resin_name: str) -> dict[str, Any]:
+    """Switch the active resin profile in `BasicInfoDockWidget`."""
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    return _select_basic_info_combo(
+        config=config,
+        main_ctrl=ctrl,
+        combo_index=1,
+        target_name=resin_name,
+        field_label="resin",
+    )
+
+
+def import_model_file(
+    config: AppConfig,
+    file_path: str,
+    *,
+    placement: str = "auto",
+    check_quality: bool = False,
+) -> dict[str, Any]:
+    """Import a 3D model (`.stl`, `.3mf`, `.obj`, `.step`, etc.) onto the build plate."""
+    resolved = Path(file_path).expanduser().resolve()
+    if not resolved.is_file():
+        return {"ok": False, "error": f"Model file does not exist: {resolved}"}
+    if resolved.suffix.lower() not in SUPPORTED_IMPORT_EXTENSIONS:
+        return {
+            "ok": False,
+            "error": f"Unsupported file extension '{resolved.suffix}'. Supported: {sorted(SUPPORTED_IMPORT_EXTENSIONS)}",
+        }
+
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+    pid = meta["pid"]
+
+    before_state = read_live_plate_state(config)
+    parts_before = list(before_state.get("parts", {}).get("on_platform", []))
+
+    ctrl.SetActive()
+    ctrl.SetFocus()
+    time.sleep(0.25)
+    ctrl.SendKeys("{Ctrl}o")
+
+    dlg = _wait_for_win32_file_dialog(pid, timeout_s=6.0)
+    if dlg is None:
+        # Fallback: click top Import button on left prepareFuncWidget
+        _click_toolbar_ratio(ctrl, SELECTORS.left_toolbar_id, "import")
+        dlg = _wait_for_win32_file_dialog(pid, timeout_s=6.0)
+    if dlg is None:
+        return {"ok": False, "error": "SatelLite File Open dialog (#32770) did not appear."}
+
+    # Configure SatelLite's custom import placement options inside #32770 if present
+    radio_label = PLACEMENT_RADIO_MAP.get(placement.strip().lower())
+    if radio_label:
+        radio = dlg.RadioButtonControl(searchDepth=10, Name=radio_label)
+        if radio.Exists(0.4, 0):
+            try:
+                radio.GetSelectionItemPattern().Select()
+            except Exception:
+                try:
+                    radio.GetInvokePattern().Invoke()
+                except Exception:
+                    pass
+
+    if check_quality:
+        chk = dlg.CheckBoxControl(searchDepth=10, Name="Check Model Quality")
+        if chk.Exists(0.3, 0):
+            try:
+                if int(chk.GetTogglePattern().ToggleState) == 0:
+                    chk.GetTogglePattern().Toggle()
+            except Exception:
+                pass
+
+    submit_res = _fill_and_submit_file_dialog(dlg, str(resolved), is_save=False)
+    if not submit_res.get("ok"):
+        return submit_res
+
+    # Poll up to 25s for file dialog to close and part count to increase
+    deadline = time.time() + 25.0
+    after_state: dict[str, Any] = {}
+    while time.time() < deadline:
+        time.sleep(0.6)
+        if _wait_for_win32_file_dialog(pid, timeout_s=0.1) is not None:
+            continue
+        open_modals = inspect_open_dialogs(ctrl, pid)
+        if open_modals:
+            return {
+                "ok": False,
+                "error": "A modal dialog appeared during model import.",
+                "dialogs": open_modals,
+            }
+        after_state = read_live_plate_state(config)
+        parts_now = after_state.get("parts", {}).get("on_platform", [])
+        if len(parts_now) > len(parts_before) or resolved.suffix.lower() in (".elesat", ".goo"):
+            break
+
+    parts_after = list(after_state.get("parts", {}).get("on_platform", []))
+    added = [p for p in parts_after if p not in parts_before] or parts_after[len(parts_before) :]
+    return {
+        "ok": True,
+        "imported_file": str(resolved),
+        "placement": placement,
+        "parts_before": parts_before,
+        "parts_after": parts_after,
+        "added_parts": added,
+        "telemetry": after_state.get("telemetry"),
+    }
+
+
+def manage_plate_parts(
+    config: AppConfig,
+    action: str,
+    *,
+    part_name: str = "",
+    new_name: str = "",
+) -> dict[str, Any]:
+    """Select, delete, duplicate, rename, or clear parts on the build plate."""
+    act = action.strip().lower()
+    valid_actions = ("select", "delete", "clear_all", "duplicate", "rename")
+    if act not in valid_actions:
+        return {"ok": False, "error": f"Invalid action '{action}'. Must be one of {valid_actions}."}
+
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+
+    dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    tree = dock.TreeControl(searchDepth=10)
+    if not tree.Exists(1.0, 0):
+        return {"ok": False, "error": "Part List tree view not found on Prepare tab."}
+
+    part_items = _list_part_tree_items(tree)
+    if not part_items:
+        return {"ok": True, "action": act, "message": "Plate already has 0 parts.", "parts_after": []}
+
+    if act == "clear_all":
+        # Delete parts one-by-one via context menu or Delete key until empty
+        removed: list[str] = []
+        for _ in range(len(part_items) + 2):
+            current = _list_part_tree_items(tree)
+            if not current:
+                break
+            item_name, item_ctrl = current[0]
+            _delete_single_tree_item(ctrl, item_ctrl)
+            removed.append(item_name)
+            time.sleep(0.35)
+        after = read_live_plate_state(config)
+        return {
+            "ok": True,
+            "action": "clear_all",
+            "removed_parts": removed,
+            "parts_after": after.get("parts"),
+        }
+
+    # Match target part (defaults to first part if single part loaded and part_name omitted)
+    matched = _match_tree_item(part_items, part_name)
+    if matched is None:
+        return {
+            "ok": False,
+            "error": f"Part '{part_name}' not found on plate.",
+            "available_parts": [name for name, _ in part_items],
+        }
+    matched_name, matched_ctrl = matched
+
+    matched_ctrl.Click(simulateMove=False)
+    time.sleep(0.3)
+
+    if act == "select":
+        return {"ok": True, "action": "select", "selected_part": matched_name}
+
+    if act == "delete":
+        _delete_single_tree_item(ctrl, matched_ctrl)
+        time.sleep(0.4)
+        after = read_live_plate_state(config)
+        return {
+            "ok": True,
+            "action": "delete",
+            "deleted_part": matched_name,
+            "parts_after": after.get("parts"),
+        }
+
+    if act == "duplicate":
+        _invoke_part_context_action(ctrl, matched_ctrl, "Copy")
+        time.sleep(0.6)
+        after = read_live_plate_state(config)
+        return {
+            "ok": True,
+            "action": "duplicate",
+            "source_part": matched_name,
+            "parts_after": after.get("parts"),
+        }
+
+    if act == "rename":
+        if not new_name.strip():
+            return {"ok": False, "error": "new_name is required when action='rename'."}
+        if not _invoke_part_context_action(ctrl, matched_ctrl, "Rename"):
+            return {"ok": False, "error": "Failed to invoke Rename on part context menu."}
+        time.sleep(0.25)
+        ctrl.SendKeys(new_name.strip() + "{Enter}")
+        time.sleep(0.35)
+        after = read_live_plate_state(config)
+        return {
+            "ok": True,
+            "action": "rename",
+            "old_name": matched_name,
+            "new_name": new_name.strip(),
+            "parts_after": after.get("parts"),
+        }
+
+    return {"ok": False, "error": f"Unhandled action: {act}"}
+
+
+def orient_and_arrange_parts(
+    config: AppConfig,
+    *,
+    part_name: str = "",
+    auto_orient: bool = True,
+    arrange: bool = True,
+    part_interval_mm: float | None = None,
+    border_distance_mm: float | None = None,
+) -> dict[str, Any]:
+    """Run SatelLite's built-in Auto Bottom-Plane Orientation and/or 2D Nesting Arrange."""
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+
+    dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    tree = dock.TreeControl(searchDepth=10)
+    part_items = _list_part_tree_items(tree) if tree.Exists(1.0, 0) else []
+    if not part_items:
+        return {"ok": False, "error": "No parts loaded on build plate."}
+
+    target = _match_tree_item(part_items, part_name)
+    if target is None:
+        return {
+            "ok": False,
+            "error": f"Part '{part_name}' not found.",
+            "available_parts": [n for n, _ in part_items],
+        }
+    selected_name, selected_ctrl = target
+    selected_ctrl.Click(simulateMove=False)
+    time.sleep(0.35)
+
+    steps_executed: list[str] = []
+
+    if auto_orient:
+        _click_toolbar_ratio(ctrl, SELECTORS.left_toolbar_id, "on_plate")
+        bp_panel = _wait_for_child_panel(ctrl, SELECTORS.bottom_plane_panel_id, timeout_s=4.0)
+        if bp_panel is None:
+            return {"ok": False, "error": "BottomPlane orientation panel did not open."}
+
+        auto_radio = _find_by_id_suffix(bp_panel, SELECTORS.bottom_plane_auto_radio_suffix)
+        if auto_radio is not None:
+            try:
+                auto_radio.GetSelectionItemPattern().Select()
+            except Exception:
+                auto_radio.GetInvokePattern().Invoke()
+            time.sleep(0.25)
+
+        apply_btn = _find_by_id_suffix(bp_panel, SELECTORS.bottom_plane_apply_btn_suffix)
+        if apply_btn is None:
+            return {"ok": False, "error": "Apply button not found in BottomPlane panel."}
+        _invoke_async(apply_btn)
+        _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.8, timeout_s=30.0)
+        _close_subpanel_if_open(
+            ctrl, SELECTORS.bottom_plane_panel_id, SELECTORS.bottom_plane_close_btn_suffix
+        )
+        steps_executed.append("auto_orient")
+
+    if arrange:
+        _click_toolbar_ratio(ctrl, SELECTORS.left_toolbar_id, "arrange")
+        arr_panel = _wait_for_child_panel(ctrl, SELECTORS.arrange_panel_id, timeout_s=4.0)
+        if arr_panel is None:
+            return {"ok": False, "error": "Arrange (2DNesting) panel did not open."}
+
+        # Optionally update Part interval & Border Distance spinners (1st and 2nd VoxLineEdit)
+        line_edits = _find_all_by_class(arr_panel, "VoxLineEdit")
+        if part_interval_mm is not None and len(line_edits) >= 1:
+            try:
+                line_edits[0].GetValuePattern().SetValue(f"{part_interval_mm:.3f}")
+            except Exception:
+                pass
+        if border_distance_mm is not None and len(line_edits) >= 2:
+            try:
+                line_edits[1].GetValuePattern().SetValue(f"{border_distance_mm:.3f}")
+            except Exception:
+                pass
+
+        ok_btn = _find_by_id_suffix(arr_panel, SELECTORS.arrange_confirm_btn_suffix)
+        if ok_btn is None:
+            return {"ok": False, "error": "Confirm OK button not found in Arrange panel."}
+        _invoke_async(ok_btn)
+        _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.8, timeout_s=30.0)
+        _close_subpanel_if_open(ctrl, SELECTORS.arrange_panel_id, SELECTORS.arrange_close_btn_suffix)
+        steps_executed.append("arrange")
+
+    after = read_live_plate_state(config)
+    return {
+        "ok": True,
+        "selected_part": selected_name,
+        "steps_executed": steps_executed,
+        "parts": after.get("parts"),
+        "telemetry": after.get("telemetry"),
+    }
+
+
+def run_cavity_check(
+    config: AppConfig,
+    *,
+    check_type: str = "Manual",
+    max_cavities: int | None = None,
+    auto_remove: bool = False,
+) -> dict[str, Any]:
+    """Run SatelLite's Cavity Check on the loaded plate and return detected cavities."""
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+
+    dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    if not dock.Exists(1.0, 0):
+        return {"ok": False, "error": "PartListDock not visible on Prepare tab."}
+
+    # Ensure Cavity Check sub-tab is selected
+    cav_lbl = dock.TextControl(searchDepth=16, Name=SELECTORS.label_cavity_check)
+    if cav_lbl.Exists(0.5, 0):
+        parent_tab = cav_lbl.GetParentControl()
+        if parent_tab is not None:
+            try:
+                parent_tab.GetInvokePattern().Invoke()
+                time.sleep(0.2)
+            except Exception:
+                pass
+
+    model_check = _find_child_by_class(dock, SELECTORS.model_check_class, max_depth=12)
+    if model_check is None:
+        return {"ok": False, "error": "WidgetModelCheck panel not found in PartListDock."}
+
+    if max_cavities is not None:
+        spin = model_check.SpinnerControl(searchDepth=6)
+        if spin.Exists(0.5, 0):
+            try:
+                spin.GetValuePattern().SetValue(str(max(1, int(max_cavities))))
+            except Exception:
+                pass
+
+    if check_type:
+        combo = model_check.ComboBoxControl(searchDepth=6, ClassName=SELECTORS.combo_box_class)
+        if combo.Exists(0.5, 0):
+            _select_combo_item(combo, check_type)
+
+    start_lbl = model_check.TextControl(searchDepth=6, Name=SELECTORS.label_start_check)
+    if not start_lbl.Exists(0.5, 0):
+        return {"ok": False, "error": "'Start Check' button not found in Cavity Check panel."}
+    start_btn = start_lbl.GetParentControl()
+    if start_btn is None:
+        return {"ok": False, "error": "'Start Check' button parent control unavailable."}
+
+    _invoke_async(start_btn)
+    _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=1.2, timeout_s=45.0)
+
+    if auto_remove:
+        rem_btn = model_check.ButtonControl(searchDepth=6, Name=SELECTORS.label_auto_remove)
+        if rem_btn.Exists(0.5, 0) and rem_btn.IsEnabled:
+            _invoke_async(rem_btn)
+            _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.8, timeout_s=30.0)
+
+    after = read_live_plate_state(config)
+    return {
+        "ok": True,
+        "auto_remove_applied": auto_remove,
+        "cavity_check": after.get("cavity_check"),
+    }
+
+
+def apply_auto_supports(
+    config: AppConfig,
+    *,
+    preset_name: str = "",
+    part_name: str = "",
+    clear_existing: bool = False,
+    exit_support_mode: bool = True,
+) -> dict[str, Any]:
+    """Select an EVO/Tree/custom support preset (`.satsup`) and run `Generate Auto Support`."""
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=False, close_subpanels=True)
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+
+    dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    sup_dock = _find_child_by_class(dock, SELECTORS.support_dock_class, max_depth=10)
+
+    # If not yet in Support Mode, select target part and click top toolbar Support button
+    if sup_dock is None:
+        tree = dock.TreeControl(searchDepth=10)
+        items = _list_part_tree_items(tree) if tree.Exists(0.8, 0) else []
+        if not items:
+            return {"ok": False, "error": "No parts loaded on build plate to support."}
+        target = _match_tree_item(items, part_name)
+        if target is None:
+            return {
+                "ok": False,
+                "error": f"Part '{part_name}' not found.",
+                "available_parts": [n for n, _ in items],
+            }
+        target[1].Click(simulateMove=False)
+        time.sleep(0.35)
+
+        _click_toolbar_ratio(ctrl, SELECTORS.top_toolbar_id, "support")
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            time.sleep(0.35)
+            sup_dock = _find_child_by_class(dock, SELECTORS.support_dock_class, max_depth=10)
+            if sup_dock is not None:
+                break
+
+    if sup_dock is None:
+        return {"ok": False, "error": "Support panel (ELEGOODockSupportWidget) did not open."}
+
+    if clear_existing:
+        del_all = sup_dock.ButtonControl(searchDepth=10, Name=SELECTORS.label_delete_all_supports)
+        if del_all.Exists(0.5, 0) and del_all.IsEnabled:
+            _invoke_async(del_all)
+            _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.6, timeout_s=20.0)
+
+    # Select support script preset if requested
+    combos = _find_all_by_class(sup_dock, SELECTORS.combo_box_class)
+    selected_preset: str | None = None
+    available_presets: list[str] = []
+    if combos:
+        preset_combo = combos[0]
+        available_presets = _get_live_combo_items(preset_combo)
+        if preset_name.strip():
+            matched_opt = _select_combo_item(preset_combo, preset_name)
+            if matched_opt is None:
+                return {
+                    "ok": False,
+                    "error": f"Support preset '{preset_name}' not found.",
+                    "available_presets": available_presets,
+                }
+            selected_preset = matched_opt
+            time.sleep(0.3)
+        else:
+            try:
+                selected_preset = str(preset_combo.GetValuePattern().Value or "")
+            except Exception:
+                selected_preset = None
+
+    gen_btn = sup_dock.ButtonControl(searchDepth=10, Name=SELECTORS.label_generate_auto_support)
+    if not gen_btn.Exists(1.0, 0):
+        return {"ok": False, "error": "'Generate Auto Support' button not found in Support panel."}
+
+    _invoke_async(gen_btn)
+    _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=1.5, timeout_s=90.0)
+
+    if exit_support_mode:
+        _exit_support_mode_if_active(ctrl)
+
+    after = read_live_plate_state(config)
+    return {
+        "ok": True,
+        "preset": selected_preset,
+        "available_presets": available_presets,
+        "exited_support_mode": exit_support_mode,
+        "telemetry": after.get("telemetry"),
+    }
+
+
+def trigger_slice(config: AppConfig, *, timeout_s: float | None = None) -> dict[str, Any]:
+    """Trigger `Slice` on the `Prepare` tab and wait until `Preview` telemetry is ready."""
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+
+    before = read_live_plate_state(config)
+    if not before.get("parts", {}).get("on_platform"):
+        return {
+            "ok": False,
+            "error": "Cannot slice an empty build plate (0 parts under 'Platform # 1').",
+            "parts": before.get("parts"),
+        }
+
+    dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    slice_btn = dock.ButtonControl(searchDepth=12, Name=SELECTORS.label_slice)
+    if not slice_btn.Exists(1.0, 0):
+        return {"ok": False, "error": "'Slice' button not found on Prepare tab."}
+
+    t0 = time.perf_counter()
+    _invoke_async(slice_btn)
+
+    max_wait = timeout_s or config.slice_timeout_s
+    deadline = time.time() + max_wait
+    while time.time() < deadline:
+        time.sleep(0.75)
+        dialogs = inspect_open_dialogs(ctrl, meta["pid"])
+        for d in dialogs:
+            if d.get("kind") in ("error_report", "message_box"):
+                return {
+                    "ok": False,
+                    "error": "Modal dialog interrupted slicing.",
+                    "dialogs": dialogs,
+                }
+        slice_dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.slice_dock_id)
+        if slice_dock.Exists(0.2, 0) and not dialogs:
+            time.sleep(0.5)
+            after = read_live_plate_state(config)
+            if (after.get("telemetry", {}).get("layers") or 0) > 0:
+                return {
+                    "ok": True,
+                    "slice_elapsed_s": round(time.perf_counter() - t0, 2),
+                    "active_tab": after.get("active_tab"),
+                    "printer": after.get("printer"),
+                    "resin": after.get("resin"),
+                    "telemetry": after.get("telemetry"),
+                }
+
+    return {"ok": False, "error": f"Timed out after {max_wait}s waiting for slicing to complete."}
+
+
+def export_sliced_file(
+    config: AppConfig,
+    output_path: str,
+    *,
+    overwrite: bool = False,
+    timeout_s: float = 120.0,
+) -> dict[str, Any]:
+    """Export the sliced `.goo` / `.ctb` from `Preview` tab and dismiss `DialogVDTComplete`."""
+    dest = Path(output_path).expanduser().resolve()
+    if dest.exists() and not overwrite:
+        return {
+            "ok": False,
+            "error": f"Output file already exists (pass overwrite=True to replace): {dest}",
+        }
+
+    ctrl, meta, err = _require_ready_window()
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+    pid = meta["pid"]
+
+    # Ensure Preview tab SliceOperationDock is active
+    slice_dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.slice_dock_id)
+    if not slice_dock.Exists(0.5, 0):
+        _switch_ribbon_tab(ctrl, SELECTORS.tab_preview)
+        slice_dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.slice_dock_id)
+
+    save_btn = ctrl.ButtonControl(searchDepth=14, AutomationId=SELECTORS.save_slice_btn_id)
+    if not save_btn.Exists(0.5, 0) and slice_dock.Exists(0.5, 0):
+        save_btn = slice_dock.ButtonControl(searchDepth=12, Name=SELECTORS.save_slice_btn_label)
+    if not save_btn.Exists(0.5, 0) or not save_btn.IsEnabled:
+        return {
+            "ok": False,
+            "error": "'Save Slice File' button is not available. Run satellite_slice first.",
+        }
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and overwrite:
+        dest.unlink()
+
+    _invoke_async(save_btn)
+    dlg = _wait_for_win32_file_dialog(pid, timeout_s=8.0)
+    if dlg is None:
+        return {"ok": False, "error": "'Save Slice File' Win32 dialog (#32770) did not open."}
+
+    submit_res = _fill_and_submit_file_dialog(dlg, str(dest), is_save=True)
+    if not submit_res.get("ok"):
+        return submit_res
+
+    # Wait for .goo/.ctb file to finish writing AND close DialogVDTComplete modal cleanly!
+    t0 = time.perf_counter()
+    deadline = time.time() + timeout_s
+    est_print_time: str | None = None
+    modal_closed = False
+
+    while time.time() < deadline:
+        time.sleep(0.5)
+        complete_dlg = ctrl.WindowControl(searchDepth=3, ClassName=SELECTORS.export_complete_class)
+        if complete_dlg.Exists(0.2, 0):
+            est_print_time = _extract_export_dialog_print_time(complete_dlg)
+            close_btn = complete_dlg.ButtonControl(searchDepth=7, ClassName="QPushButton")
+            if close_btn.Exists(0.3, 0):
+                close_btn.GetInvokePattern().Invoke()
+            else:
+                complete_dlg.SendKeys("{Esc}")
+            modal_closed = True
+            time.sleep(0.4)
+            break
+
+    # Wait briefly if disk flush finishes right after modal appears
+    if not dest.is_file() or dest.stat().st_size == 0:
+        for _ in range(10):
+            if dest.is_file() and dest.stat().st_size > 0:
+                break
+            time.sleep(0.3)
+
+    if not dest.is_file() or dest.stat().st_size == 0:
+        return {
+            "ok": False,
+            "error": f"Export did not produce a non-empty file at {dest}.",
+            "dialogs": inspect_open_dialogs(ctrl, pid),
+        }
+
+    return {
+        "ok": True,
+        "output_path": str(dest),
+        "size_bytes": dest.stat().st_size,
+        "estimated_print_time": est_print_time,
+        "completion_modal_dismissed": modal_closed,
+        "export_elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+
+
+def save_project_file(
+    output_path: str | None = None,
+    *,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Save the current SatelLite project (`.elesat`)."""
+    ctrl, meta, err = _require_ready_window()
+    if err:
+        return err
+    assert ctrl is not None and meta is not None
+    pid = meta["pid"]
+
+    dest: Path | None = None
+    if output_path:
+        dest = Path(output_path).expanduser().resolve()
+        if dest.suffix.lower() != ".elesat":
+            dest = dest.with_suffix(".elesat")
+        if dest.exists() and not overwrite:
+            return {
+                "ok": False,
+                "error": f"Project file already exists (pass overwrite=True): {dest}",
+            }
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists() and overwrite:
+            dest.unlink()
+
+    ctrl.SetActive()
+    ctrl.SetFocus()
+    time.sleep(0.2)
+    # Ctrl+Shift+S opens Save As when output_path is specified; Ctrl+S saves in-place or opens Save
+    ctrl.SendKeys("{Ctrl}{Shift}s" if dest is not None else "{Ctrl}s")
+
+    dlg = _wait_for_win32_file_dialog(pid, timeout_s=4.0)
+    if dlg is not None:
+        if dest is None:
+            dlg.SendKeys("{Esc}")
+            return {
+                "ok": False,
+                "error": "Project has not been saved before; provide output_path (e.g. 'project.elesat').",
+            }
+        sub = _fill_and_submit_file_dialog(dlg, str(dest), is_save=True)
+        if not sub.get("ok"):
+            return sub
+        for _ in range(20):
+            time.sleep(0.3)
+            if dest.is_file() and dest.stat().st_size > 0:
+                break
+
+    return {
+        "ok": True,
+        "output_path": str(dest) if dest else None,
+        "size_bytes": dest.stat().st_size if (dest and dest.is_file()) else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Internal UIA helpers
+# ---------------------------------------------------------------------------
+
+
+def _require_ready_window() -> tuple[Any | None, dict[str, Any] | None, dict[str, Any] | None]:
+    ctrl, meta = find_main_window()
+    if ctrl is None or meta is None:
+        return None, None, {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
+
+    uipi = check_uipi_mismatch(meta["pid"])
+    if uipi:
+        return None, None, {"ok": False, "error": uipi}
+
+    ensure_restored(meta["hwnd"])
+    dialogs = inspect_open_dialogs(ctrl, meta["pid"])
+    if dialogs:
+        return (
+            None,
+            None,
+            {
+                "ok": False,
+                "error": (
+                    "A blocking modal dialog is currently open in ELEGOO SatelLite. "
+                    "Inspect `dialogs` and call `satellite_dismiss_dialog` first."
+                ),
+                "dialogs": dialogs,
+            },
+        )
+    return ctrl, meta, None
+
+
+def _prepare_for_dock_action(
+    *,
+    exit_support: bool,
+    close_subpanels: bool,
+) -> tuple[Any | None, dict[str, Any] | None, dict[str, Any] | None]:
+    ctrl, meta, err = _require_ready_window()
+    if err:
+        return None, None, err
+    assert ctrl is not None
+
+    _switch_ribbon_tab(ctrl, SELECTORS.tab_prepare)
+    if exit_support:
+        _exit_support_mode_if_active(ctrl)
+    if close_subpanels:
+        _close_subpanel_if_open(
+            ctrl, SELECTORS.bottom_plane_panel_id, SELECTORS.bottom_plane_close_btn_suffix
+        )
+        _close_subpanel_if_open(ctrl, SELECTORS.arrange_panel_id, SELECTORS.arrange_close_btn_suffix)
+    return ctrl, meta, None
+
+
+def _switch_ribbon_tab(main_ctrl: Any, tab_name: str) -> bool:
+    ribbon = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.ribbon_bar_id)
+    if not ribbon.Exists(1.0, 0):
+        return False
+    item = ribbon.MenuItemControl(searchDepth=2, Name=tab_name)
+    if not item.Exists(0.5, 0):
+        return False
+    try:
+        if int(item.GetTogglePattern().ToggleState) == 1:
+            return True
+    except Exception:
+        pass
+    item.GetInvokePattern().Invoke()
+    time.sleep(0.5)
+    return True
+
+
+def _exit_support_mode_if_active(main_ctrl: Any) -> bool:
+    dock = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    if not dock.Exists(0.5, 0):
+        return False
+    sup = _find_child_by_class(dock, SELECTORS.support_dock_class, max_depth=10)
+    if sup is None:
+        return False
+    back_lbl = sup.TextControl(searchDepth=8, Name=SELECTORS.label_support_back)
+    if back_lbl.Exists(0.5, 0):
+        back_btn = back_lbl.GetParentControl()
+        if back_btn is not None:
+            back_btn.GetInvokePattern().Invoke()
+            time.sleep(0.5)
+            return True
+    return False
+
+
+def _select_basic_info_combo(
+    *,
+    config: AppConfig,
+    main_ctrl: Any,
+    combo_index: int,
+    target_name: str,
+    field_label: str,
+) -> dict[str, Any]:
+    dock = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
+    basic = _find_child_by_class(dock, SELECTORS.basic_info_class, max_depth=12)
+    if basic is None:
+        return {"ok": False, "error": "BasicInfoDockWidget not found on Prepare tab."}
+
+    combos = _find_all_by_class(basic, SELECTORS.combo_box_class)
+    if len(combos) <= combo_index:
+        return {"ok": False, "error": f"{field_label.title()} VoxComboBox not found."}
+
+    combo = combos[combo_index]
+    available = [opt for opt in _get_live_combo_items(combo) if opt and not opt.startswith("--")]
+    chosen = _select_combo_item(combo, target_name)
+    if chosen is None:
+        return {
+            "ok": False,
+            "error": f"No {field_label} profile matching '{target_name}' found in SatelLite dropdown.",
+            f"available_{field_label}s": available,
+        }
+
+    time.sleep(0.5)
+    after = read_live_plate_state(config)
+    return {
+        "ok": True,
+        field_label: after.get(field_label) or chosen,
+        "build_plate_mm": after.get("build_plate_mm"),
+        "layer_thickness_um": after.get("telemetry", {}).get("layer_thickness_um"),
+    }
+
+
+def _get_live_combo_items(combo_ctrl: Any) -> list[str]:
+    out: list[str] = []
+    for child in _walk_descendants(combo_ctrl, max_depth=4):
+        if child.ControlTypeName == "ListItemControl":
+            label = (child.Name or "").strip()
+            if label:
+                out.append(label)
+    return out
+
+
+def _select_combo_item(combo_ctrl: Any, query: str) -> str | None:
+    needle = query.strip().lower()
+    if not needle:
+        return None
+    items = [
+        c
+        for c in _walk_descendants(combo_ctrl, max_depth=4)
+        if c.ControlTypeName == "ListItemControl"
+        and (c.Name or "").strip()
+        and not (c.Name or "").strip().startswith("--")
+    ]
+
+    target_ctrl = None
+    for item in items:
+        if (item.Name or "").strip().lower() == needle:
+            target_ctrl = item
+            break
+    if target_ctrl is None:
+        for item in items:
+            if needle in (item.Name or "").strip().lower():
+                target_ctrl = item
+                break
+    if target_ctrl is None:
+        return None
+
+    chosen_name = (target_ctrl.Name or "").strip()
+    try:
+        target_ctrl.GetSelectionItemPattern().Select()
+    except Exception:
+        target_ctrl.GetInvokePattern().Invoke()
+    return chosen_name
+
+
+def _invoke_async(ctrl: Any) -> None:
+    """Run UIA `InvokePattern.Invoke()` on a daemon thread so modal slots never hang."""
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    def _runner() -> None:
+        with auto.UIAutomationInitializerInThread():
+            try:
+                ctrl.GetInvokePattern().Invoke()
+            except Exception:
+                pass
+
+    threading.Thread(target=_runner, daemon=True).start()
+
+
+def _wait_for_win32_file_dialog(pid: int, *, timeout_s: float) -> Any | None:
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        for meta in enumerate_satellite_hwnds():
+            if meta["pid"] == pid and meta["class_name"] == SELECTORS.win32_file_dialog_class:
+                try:
+                    return auto.ControlFromHandle(meta["hwnd"])
+                except Exception:
+                    continue
+        time.sleep(0.25)
+    return None
+
+
+def _fill_and_submit_file_dialog(dlg: Any, file_path: str, *, is_save: bool) -> dict[str, Any]:
+    edit = dlg.EditControl(searchDepth=7, AutomationId="1001" if is_save else "1148")
+    if not edit.Exists(0.4, 0):
+        edit = dlg.EditControl(searchDepth=7, AutomationId="1148" if is_save else "1001")
+    if not edit.Exists(0.4, 0):
+        edit = dlg.EditControl(searchDepth=7, Name="File name:")
+    if not edit.Exists(0.4, 0):
+        dlg.SendKeys("{Esc}")
+        return {"ok": False, "error": "Filename EditControl not found in Win32 file dialog."}
+
+    edit.GetValuePattern().SetValue(file_path)
+    time.sleep(0.25)
+
+    # Note: In IFileOpenDialog, IDOK ('1') is a SplitButtonControl with ClassName='Button'
+    ok_btn = dlg.Control(searchDepth=3, ClassName="Button", AutomationId="1")
+    if ok_btn.Exists(0.4, 0) and ok_btn.ControlTypeName == "ButtonControl":
+        try:
+            ok_btn.GetInvokePattern().Invoke()
+            return {"ok": True}
+        except Exception:
+            pass
+
+    edit.SetFocus()
+    edit.SendKeys("{Enter}")
+    return {"ok": True}
+
+
+def _click_toolbar_ratio(main_ctrl: Any, toolbar_id: str, tool_key: str) -> bool:
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    ratios = (
+        SELECTORS.left_tool_ratios if toolbar_id == SELECTORS.left_toolbar_id else SELECTORS.top_tool_ratios
+    )
+    match = next(((rx, ry) for key, rx, ry in ratios if key == tool_key), None)
+    if match is None:
+        return False
+
+    bar = main_ctrl.Control(searchDepth=5, AutomationId=toolbar_id)
+    if not bar.Exists(1.0, 0):
+        return False
+    rect = bar.BoundingRectangle
+    width = rect.right - rect.left
+    height = rect.bottom - rect.top
+    if width <= 20 or height <= 20:
+        return False
+
+    main_ctrl.SetActive()
+    time.sleep(0.15)
+    x = int(rect.left + width * match[0])
+    y = int(rect.top + height * match[1])
+    auto.Click(x, y)
+    return True
+
+
+def _list_part_tree_items(tree_ctrl: Any) -> list[tuple[str, Any]]:
+    items: list[tuple[str, Any]] = []
+    for child in tree_ctrl.GetChildren():
+        if child.ControlTypeName != "TreeItemControl":
+            continue
+        name = (child.Name or "").strip()
+        if (
+            not name
+            or name.startswith(SELECTORS.tree_platform_prefix)
+            or name == SELECTORS.tree_outside_label
+        ):
+            continue
+        items.append((name, child))
+    return items
+
+
+def _match_tree_item(
+    items: list[tuple[str, Any]],
+    part_name: str,
+) -> tuple[str, Any] | None:
+    needle = part_name.strip().lower()
+    if not needle:
+        return items[0] if items else None
+    for name, ctrl in items:
+        if name.lower() == needle:
+            return name, ctrl
+    for name, ctrl in items:
+        if needle in name.lower():
+            return name, ctrl
+    return None
+
+
+def _invoke_part_context_action(
+    main_ctrl: Any,
+    item_ctrl: Any,
+    action_label: str,
+    *,
+    async_invoke: bool = False,
+) -> bool:
+    item_ctrl.RightClick(simulateMove=False)
+    time.sleep(0.35)
+    for child in main_ctrl.GetChildren():
+        if child.ClassName == SELECTORS.context_menu_class:
+            mi = child.MenuItemControl(searchDepth=3, Name=action_label)
+            if mi.Exists(0.4, 0):
+                if async_invoke:
+                    _invoke_async(mi)
+                else:
+                    mi.GetInvokePattern().Invoke()
+                return True
+    # Also check top-level popup menu windows owned by SatelLite PID
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    for hw in enumerate_satellite_hwnds():
+        if hw["class_name"] == SELECTORS.context_menu_class:
+            menu = auto.ControlFromHandle(hw["hwnd"])
+            if menu is not None:
+                mi = menu.MenuItemControl(searchDepth=3, Name=action_label)
+                if mi.Exists(0.4, 0):
+                    if async_invoke:
+                        _invoke_async(mi)
+                    else:
+                        mi.GetInvokePattern().Invoke()
+                    return True
+    main_ctrl.SendKeys("{Esc}")
+    return False
+
+
+def _delete_single_tree_item(main_ctrl: Any, item_ctrl: Any) -> None:
+    if not _invoke_part_context_action(main_ctrl, item_ctrl, "Delete", async_invoke=True):
+        item_ctrl.Click(simulateMove=False)
+        time.sleep(0.15)
+        main_ctrl.SendKeys("{Del}")
+
+    # Confirm DialogDeleteParts / MessageBoxDialog if deleting a supported model prompts confirmation
+    time.sleep(0.35)
+    for child in main_ctrl.GetChildren():
+        if child.ClassName in ("DialogDeleteParts", "VoxMessageBox"):
+            for btn_label in ("Yes", "OK", "Confirm", "Delete"):
+                btn = child.ButtonControl(searchDepth=10, Name=btn_label)
+                if btn.Exists(0.2, 0):
+                    btn.GetInvokePattern().Invoke()
+                    time.sleep(0.3)
+                    return
+
+
+def _wait_for_child_panel(main_ctrl: Any, panel_id: str, *, timeout_s: float) -> Any | None:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        panel = main_ctrl.Control(searchDepth=4, AutomationId=panel_id)
+        if panel.Exists(0.2, 0):
+            return panel
+        time.sleep(0.25)
+    return None
+
+
+def _close_subpanel_if_open(main_ctrl: Any, panel_id: str, close_suffix: str) -> None:
+    panel = main_ctrl.Control(searchDepth=4, AutomationId=panel_id)
+    if not panel.Exists(0.15, 0):
+        return
+    close_btn = _find_by_id_suffix(panel, close_suffix)
+    if close_btn is not None:
+        try:
+            close_btn.GetInvokePattern().Invoke()
+            time.sleep(0.25)
+            return
+        except Exception:
+            pass
+    panel.SendKeys("{Esc}")
+    time.sleep(0.2)
+
+
+def _wait_until_no_blocking_modals(
+    main_ctrl: Any,
+    pid: int,
+    *,
+    min_wait_s: float,
+    timeout_s: float,
+) -> None:
+    time.sleep(min_wait_s)
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if not inspect_open_dialogs(main_ctrl, pid):
+            return
+        time.sleep(0.4)
+
+
+def _extract_export_dialog_print_time(complete_dlg: Any) -> str | None:
+    labels = [
+        (c.Name or "").strip()
+        for c in _walk_descendants(complete_dlg, max_depth=8)
+        if c.ControlTypeName == "TextControl" and (c.Name or "").strip()
+    ]
+    for idx, text in enumerate(labels[:-1]):
+        if "estimated print time" in text.lower():
+            return labels[idx + 1]
+    return None
+
+
+def _walk_descendants(root_ctrl: Any, *, max_depth: int, _depth: int = 0) -> list[Any]:
+    out: list[Any] = []
+    if _depth > max_depth:
+        return out
+    try:
+        children = root_ctrl.GetChildren()
+    except Exception:
+        return out
+    for c in children:
+        out.append(c)
+        if _depth < max_depth:
+            out.extend(_walk_descendants(c, max_depth=max_depth, _depth=_depth + 1))
+    return out
+
+
+def _find_child_by_class(root_ctrl: Any, class_name: str, *, max_depth: int) -> Any | None:
+    for c in _walk_descendants(root_ctrl, max_depth=max_depth):
+        try:
+            if c.ClassName == class_name:
+                return c
+        except Exception:
+            continue
+    return None
+
+
+def _find_all_by_class(root_ctrl: Any, class_name: str, *, max_depth: int = 16) -> list[Any]:
+    matches: list[Any] = []
+    for c in _walk_descendants(root_ctrl, max_depth=max_depth):
+        try:
+            if c.ClassName == class_name:
+                matches.append(c)
+        except Exception:
+            continue
+    return matches
+
+
+def _find_by_id_suffix(root_ctrl: Any, suffix: str, *, max_depth: int = 16) -> Any | None:
+    for c in _walk_descendants(root_ctrl, max_depth=max_depth):
+        try:
+            if (c.AutomationId or "").endswith(suffix):
+                return c
+        except Exception:
+            continue
+    return None

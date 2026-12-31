@@ -1,0 +1,2269 @@
+{
+  "running": true,
+  "window_count": 1,
+  "total_controls": 114,
+  "windows": [
+    {
+      "pid": 40032,
+      "hwnd": 920268,
+      "process_name": "ELEGOO SatelLite.exe",
+      "tree": {
+        "depth": 0,
+        "control_type": "WindowControl",
+        "class_name": "WindowClass",
+        "automation_id": "",
+        "name": "ELEGOO SatelLite",
+        "is_enabled": true,
+        "is_offscreen": false,
+        "rect": [
+          -8,
+          -8,
+          3448,
+          1400
+        ],
+        "patterns": [
+          "Window"
+        ],
+        "children": [
+          {
+            "depth": 1,
+            "control_type": "WindowControl",
+            "class_name": "MainWindowFrame",
+            "automation_id": "MainWidget",
+            "name": "ELEGOO SatelLite",
+            "is_enabled": true,
+            "is_offscreen": false,
+            "rect": [
+              0,
+              0,
+              3440,
+              1392
+            ],
+            "patterns": [
+              "Invoke",
+              "Value",
+              "Window"
+            ],
+            "children": [
+              {
+                "depth": 2,
+                "control_type": "WindowControl",
+                "class_name": "MainWindow",
+                "automation_id": "MainWidget.MainWindow",
+                "name": "",
+                "is_enabled": true,
+                "is_offscreen": false,
+                "rect": [
+                  0,
+                  36,
+                  3440,
+                  1392
+                ],
+                "patterns": [
+                  "Invoke",
+                  "Value"
+                ],
+                "children": [
+                  {
+                    "depth": 3,
+                    "control_type": "MenuBarControl",
+                    "class_name": "VoxRibbonBar",
+                    "automation_id": "MainWidget.MainWindow.VoxRibbonBar",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      0,
+                      36,
+                      3440,
+                      76
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Start",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          36,
+                          32,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value",
+                          "Toggle"
+                        ],
+                        "toggle_state": 0
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Prepare",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          32,
+                          36,
+                          75,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value",
+                          "Toggle"
+                        ],
+                        "toggle_state": 1
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Preview",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          75,
+                          36,
+                          119,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value",
+                          "Toggle"
+                        ],
+                        "toggle_state": 0
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Device",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          119,
+                          36,
+                          158,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value",
+                          "Toggle"
+                        ],
+                        "toggle_state": 0
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QWidgetAction",
+                        "automation_id": "",
+                        "name": "Log In",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          158,
+                          36,
+                          194,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          194,
+                          36,
+                          222,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          222,
+                          36,
+                          250,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Undo",
+                        "is_enabled": false,
+                        "is_offscreen": false,
+                        "rect": [
+                          250,
+                          36,
+                          278,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Undo",
+                        "is_enabled": false,
+                        "is_offscreen": false,
+                        "rect": [
+                          278,
+                          36,
+                          306,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value",
+                          "ExpandCollapse"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Redo",
+                        "is_enabled": false,
+                        "is_offscreen": false,
+                        "rect": [
+                          306,
+                          36,
+                          334,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Redo",
+                        "is_enabled": false,
+                        "is_offscreen": false,
+                        "rect": [
+                          334,
+                          36,
+                          362,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value",
+                          "ExpandCollapse"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "MenuItemControl",
+                        "class_name": "QAction",
+                        "automation_id": "",
+                        "name": "Save",
+                        "is_enabled": false,
+                        "is_offscreen": false,
+                        "rect": [
+                          362,
+                          36,
+                          390,
+                          56
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "ElegooWidgetOuterSplitter",
+                    "automation_id": "MainWidget.MainWindow.elegooWidgetOuterSplitter",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      0,
+                      76,
+                      3103,
+                      1392
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "CustomControl",
+                        "class_name": "MySplitter",
+                        "automation_id": "MainWidget.MainWindow.elegooWidgetOuterSplitter.mainSplitter",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          77,
+                          3102,
+                          1392
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ],
+                        "children": [
+                          {
+                            "depth": 5,
+                            "control_type": "CustomControl",
+                            "class_name": "StackedWidget",
+                            "automation_id": "MainWidget.MainWindow.elegooWidgetOuterSplitter.mainSplitter.CentralStackedWidget",
+                            "name": "",
+                            "is_enabled": true,
+                            "is_offscreen": false,
+                            "rect": [
+                              0,
+                              77,
+                              3102,
+                              1392
+                            ],
+                            "patterns": [
+                              "Invoke",
+                              "Value"
+                            ],
+                            "children": [
+                              {
+                                "depth": 6,
+                                "control_type": "GroupControl",
+                                "class_name": "Base::TabWidget",
+                                "automation_id": "MainWidget.MainWindow.elegooWidgetOuterSplitter.mainSplitter.CentralStackedWidget.PlatformTabWidget",
+                                "name": "",
+                                "is_enabled": true,
+                                "is_offscreen": false,
+                                "rect": [
+                                  0,
+                                  77,
+                                  3102,
+                                  1392
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ],
+                                "children": [
+                                  {
+                                    "depth": 7,
+                                    "control_type": "CustomControl",
+                                    "class_name": "QStackedWidget",
+                                    "automation_id": "MainWidget.MainWindow.elegooWidgetOuterSplitter.mainSplitter.CentralStackedWidget.PlatformTabWidget.qt_tabwidget_stackedwidget",
+                                    "name": "",
+                                    "is_enabled": true,
+                                    "is_offscreen": false,
+                                    "rect": [
+                                      0,
+                                      77,
+                                      3102,
+                                      1392
+                                    ],
+                                    "patterns": [
+                                      "Invoke",
+                                      "Value"
+                                    ],
+                                    "children": [
+                                      {
+                                        "depth": 8,
+                                        "control_type": "GroupControl",
+                                        "class_name": "Base::GLView",
+                                        "automation_id": "",
+                                        "name": "",
+                                        "is_enabled": true,
+                                        "is_offscreen": false,
+                                        "rect": [
+                                          0,
+                                          77,
+                                          3102,
+                                          1392
+                                        ],
+                                        "patterns": [
+                                          "Invoke",
+                                          "Value"
+                                        ],
+                                        "children": [
+                                          {
+                                            "depth": 9,
+                                            "control_type": "CustomControl",
+                                            "class_name": "volumeInfoWidget",
+                                            "automation_id": "",
+                                            "name": "",
+                                            "is_enabled": true,
+                                            "is_offscreen": false,
+                                            "rect": [
+                                              0,
+                                              77,
+                                              38,
+                                              135
+                                            ],
+                                            "patterns": [
+                                              "Invoke",
+                                              "Value"
+                                            ]
+                                          },
+                                          {
+                                            "depth": 9,
+                                            "control_type": "CustomControl",
+                                            "class_name": "costInfoWidget",
+                                            "automation_id": "",
+                                            "name": "",
+                                            "is_enabled": true,
+                                            "is_offscreen": false,
+                                            "rect": [
+                                              0,
+                                              77,
+                                              38,
+                                              135
+                                            ],
+                                            "patterns": [
+                                              "Invoke",
+                                              "Value"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "VoxLogoInGLViewWidget",
+                    "automation_id": "MainWidget.MainWindow.logoWgt",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "TextControl",
+                        "class_name": "QLabel",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          0,
+                          0,
+                          0
+                        ],
+                        "patterns": [
+                          "Invoke"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "WindowControl",
+                    "class_name": "QDockWidget",
+                    "automation_id": "MainWidget.MainWindow.PartListDock",
+                    "name": "Part List",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      3104,
+                      76,
+                      3440,
+                      1392
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "WindowControl",
+                        "class_name": "DockWidgetMesh",
+                        "automation_id": "MainWidget.MainWindow.PartListDock.PartListDock",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3104,
+                          76,
+                          3440,
+                          1392
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ],
+                        "children": [
+                          {
+                            "depth": 5,
+                            "control_type": "GroupControl",
+                            "class_name": "DockScrollArea",
+                            "automation_id": "MainWidget.MainWindow.PartListDock.PartListDock.DIALOGSCROLLAREA",
+                            "name": "",
+                            "is_enabled": true,
+                            "is_offscreen": false,
+                            "rect": [
+                              3104,
+                              76,
+                              3440,
+                              1392
+                            ],
+                            "patterns": [
+                              "Invoke",
+                              "Value"
+                            ],
+                            "children": [
+                              {
+                                "depth": 6,
+                                "control_type": "GroupControl",
+                                "class_name": "QWidget",
+                                "automation_id": "MainWidget.MainWindow.PartListDock.PartListDock.DIALOGSCROLLAREA.qt_scrollarea_viewport",
+                                "name": "",
+                                "is_enabled": true,
+                                "is_offscreen": false,
+                                "rect": [
+                                  3104,
+                                  76,
+                                  3440,
+                                  1392
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ],
+                                "children": [
+                                  {
+                                    "depth": 7,
+                                    "control_type": "GroupControl",
+                                    "class_name": "QWidget",
+                                    "automation_id": "MainWidget.MainWindow.PartListDock.PartListDock.DIALOGSCROLLAREA.qt_scrollarea_viewport.ScrollViewportDock",
+                                    "name": "",
+                                    "is_enabled": true,
+                                    "is_offscreen": false,
+                                    "rect": [
+                                      3104,
+                                      76,
+                                      3440,
+                                      1392
+                                    ],
+                                    "patterns": [
+                                      "Invoke",
+                                      "Value"
+                                    ],
+                                    "children": [
+                                      {
+                                        "depth": 8,
+                                        "control_type": "CustomControl",
+                                        "class_name": "QStackedWidget",
+                                        "automation_id": "",
+                                        "name": "",
+                                        "is_enabled": true,
+                                        "is_offscreen": false,
+                                        "rect": [
+                                          3104,
+                                          76,
+                                          3440,
+                                          1392
+                                        ],
+                                        "patterns": [
+                                          "Invoke",
+                                          "Value"
+                                        ],
+                                        "children": [
+                                          {
+                                            "depth": 9,
+                                            "control_type": "GroupControl",
+                                            "class_name": "QWidget",
+                                            "automation_id": "",
+                                            "name": "",
+                                            "is_enabled": true,
+                                            "is_offscreen": false,
+                                            "rect": [
+                                              3104,
+                                              76,
+                                              3440,
+                                              1392
+                                            ],
+                                            "patterns": [
+                                              "Invoke",
+                                              "Value"
+                                            ],
+                                            "children": [
+                                              {
+                                                "depth": 10,
+                                                "control_type": "GroupControl",
+                                                "class_name": "QWidget",
+                                                "automation_id": "",
+                                                "name": "",
+                                                "is_enabled": true,
+                                                "is_offscreen": false,
+                                                "rect": [
+                                                  3104,
+                                                  76,
+                                                  3440,
+                                                  1392
+                                                ],
+                                                "patterns": [
+                                                  "Invoke",
+                                                  "Value"
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "CheckBoxControl",
+                                                    "class_name": "ElegooPushButton",
+                                                    "automation_id": "",
+                                                    "name": "",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      84,
+                                                      3424,
+                                                      116
+                                                    ],
+                                                    "patterns": [
+                                                      "Invoke",
+                                                      "Value",
+                                                      "Toggle"
+                                                    ],
+                                                    "toggle_state": 0,
+                                                    "children": [
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "TextControl",
+                                                        "class_name": "QLabel",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          93,
+                                                          3134,
+                                                          107
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke"
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "TextControl",
+                                                        "class_name": "QLabel",
+                                                        "automation_id": "",
+                                                        "name": "Project",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3138,
+                                                          84,
+                                                          3186,
+                                                          116
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke"
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "TextControl",
+                                                        "class_name": "QLabel",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3410,
+                                                          93,
+                                                          3424,
+                                                          107
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke"
+                                                        ]
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "GroupControl",
+                                                    "class_name": "ElegooScrollArea",
+                                                    "automation_id": "",
+                                                    "name": "",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      120,
+                                                      3424,
+                                                      352
+                                                    ],
+                                                    "patterns": [
+                                                      "Invoke",
+                                                      "Value"
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "GroupControl",
+                                                        "class_name": "QWidget",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          120,
+                                                          3412,
+                                                          352
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value"
+                                                        ],
+                                                        "children": [
+                                                          {
+                                                            "depth": 13,
+                                                            "control_type": "GroupControl",
+                                                            "class_name": "ELEGOO::BasicInfoDockWidget",
+                                                            "automation_id": "",
+                                                            "name": "",
+                                                            "is_enabled": true,
+                                                            "is_offscreen": false,
+                                                            "rect": [
+                                                              3120,
+                                                              120,
+                                                              3420,
+                                                              476
+                                                            ],
+                                                            "patterns": [
+                                                              "Invoke",
+                                                              "Value"
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "GroupControl",
+                                                                "class_name": "QWidget",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  0,
+                                                                  0,
+                                                                  0,
+                                                                  0
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "Printer",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3124,
+                                                                  126,
+                                                                  3160,
+                                                                  150
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CustomControl",
+                                                                "class_name": "ElegooWidgetWrap",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3250,
+                                                                  126,
+                                                                  3404,
+                                                                  150
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "Resin",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3124,
+                                                                  156,
+                                                                  3154,
+                                                                  180
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CustomControl",
+                                                                "class_name": "ElegooWidgetWrap",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3250,
+                                                                  156,
+                                                                  3404,
+                                                                  180
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "Build Plate Size",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3124,
+                                                                  186,
+                                                                  3209,
+                                                                  210
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "X",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3252,
+                                                                  186,
+                                                                  3260,
+                                                                  210
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "211.680 mm",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3336,
+                                                                  186,
+                                                                  3404,
+                                                                  210
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "Y",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3253,
+                                                                  214,
+                                                                  3260,
+                                                                  238
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "118.370 mm",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3336,
+                                                                  214,
+                                                                  3404,
+                                                                  238
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "Z",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3253,
+                                                                  242,
+                                                                  3260,
+                                                                  266
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "QLabel",
+                                                                "automation_id": "",
+                                                                "name": "220.000 mm",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3336,
+                                                                  242,
+                                                                  3404,
+                                                                  266
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "GroupControl",
+                                                                "class_name": "QWidget",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3124,
+                                                                  272,
+                                                                  3404,
+                                                                  446
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CheckBoxControl",
+                                                                "class_name": "ElegooPushButton",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3124,
+                                                                  452,
+                                                                  3404,
+                                                                  476
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value",
+                                                                  "Toggle"
+                                                                ],
+                                                                "toggle_state": 1
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "GroupControl",
+                                                        "class_name": "QWidget",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3412,
+                                                          120,
+                                                          3424,
+                                                          352
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value"
+                                                        ],
+                                                        "children": [
+                                                          {
+                                                            "depth": 13,
+                                                            "control_type": "ScrollBarControl",
+                                                            "class_name": "QScrollBar",
+                                                            "automation_id": "",
+                                                            "name": "",
+                                                            "is_enabled": true,
+                                                            "is_offscreen": false,
+                                                            "rect": [
+                                                              3412,
+                                                              120,
+                                                              3424,
+                                                              352
+                                                            ],
+                                                            "patterns": [
+                                                              "Invoke",
+                                                              "Value",
+                                                              "RangeValue"
+                                                            ],
+                                                            "range_value": {
+                                                              "value": 0.0,
+                                                              "min": 0.0,
+                                                              "max": 124.0
+                                                            }
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "CustomControl",
+                                                    "class_name": "QFrame",
+                                                    "automation_id": "",
+                                                    "name": "",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      356,
+                                                      3424,
+                                                      357
+                                                    ],
+                                                    "patterns": [
+                                                      "Invoke",
+                                                      "Value"
+                                                    ]
+                                                  },
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "TreeControl",
+                                                    "class_name": "ELEGOO::ElegooMeshTreeView",
+                                                    "automation_id": "",
+                                                    "name": "",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      361,
+                                                      3424,
+                                                      925
+                                                    ],
+                                                    "patterns": [
+                                                      "Value"
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "HeaderControl",
+                                                        "class_name": "",
+                                                        "automation_id": "",
+                                                        "name": "Part List",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          361,
+                                                          3424,
+                                                          397
+                                                        ],
+                                                        "patterns": [
+                                                          "Value"
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "TreeItemControl",
+                                                        "class_name": "",
+                                                        "automation_id": "",
+                                                        "name": "Platform # 1",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          397,
+                                                          3424,
+                                                          429
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value",
+                                                          "TableItem",
+                                                          "GridItem"
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "TreeItemControl",
+                                                        "class_name": "",
+                                                        "automation_id": "",
+                                                        "name": "Outside",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          429,
+                                                          3424,
+                                                          461
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value",
+                                                          "TableItem",
+                                                          "GridItem"
+                                                        ]
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "CustomControl",
+                                                    "class_name": "QFrame",
+                                                    "automation_id": "",
+                                                    "name": "",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      929,
+                                                      3424,
+                                                      930
+                                                    ],
+                                                    "patterns": [
+                                                      "Invoke",
+                                                      "Value"
+                                                    ]
+                                                  },
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "GroupControl",
+                                                    "class_name": "Elegoo::WidgetModelCheck",
+                                                    "automation_id": "",
+                                                    "name": "",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      934,
+                                                      3424,
+                                                      1328
+                                                    ],
+                                                    "patterns": [
+                                                      "Invoke",
+                                                      "Value"
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "CustomControl",
+                                                        "class_name": "ElegooWidgetWrap",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          934,
+                                                          3388,
+                                                          974
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value"
+                                                        ],
+                                                        "children": [
+                                                          {
+                                                            "depth": 13,
+                                                            "control_type": "GroupControl",
+                                                            "class_name": "QWidget",
+                                                            "automation_id": "",
+                                                            "name": "",
+                                                            "is_enabled": true,
+                                                            "is_offscreen": false,
+                                                            "rect": [
+                                                              3120,
+                                                              934,
+                                                              3388,
+                                                              974
+                                                            ],
+                                                            "patterns": [
+                                                              "Invoke",
+                                                              "Value"
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CheckBoxControl",
+                                                                "class_name": "ElegooPushButton",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3122,
+                                                                  936,
+                                                                  3254,
+                                                                  972
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value",
+                                                                  "Toggle"
+                                                                ],
+                                                                "toggle_state": 1
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CheckBoxControl",
+                                                                "class_name": "ElegooPushButton",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3254,
+                                                                  936,
+                                                                  3386,
+                                                                  972
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value",
+                                                                  "Toggle"
+                                                                ],
+                                                                "toggle_state": 0
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "CheckBoxControl",
+                                                        "class_name": "ElegooPushButton",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3410,
+                                                          947,
+                                                          3424,
+                                                          961
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value",
+                                                          "Toggle"
+                                                        ],
+                                                        "toggle_state": 0
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "GroupControl",
+                                                        "class_name": "QWidget",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          0,
+                                                          0,
+                                                          0,
+                                                          0
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value"
+                                                        ]
+                                                      },
+                                                      {
+                                                        "depth": 12,
+                                                        "control_type": "GroupControl",
+                                                        "class_name": "QWidget",
+                                                        "automation_id": "",
+                                                        "name": "",
+                                                        "is_enabled": true,
+                                                        "is_offscreen": false,
+                                                        "rect": [
+                                                          3120,
+                                                          974,
+                                                          3424,
+                                                          1328
+                                                        ],
+                                                        "patterns": [
+                                                          "Invoke",
+                                                          "Value"
+                                                        ],
+                                                        "children": [
+                                                          {
+                                                            "depth": 13,
+                                                            "control_type": "GroupControl",
+                                                            "class_name": "QWidget",
+                                                            "automation_id": "",
+                                                            "name": "",
+                                                            "is_enabled": true,
+                                                            "is_offscreen": false,
+                                                            "rect": [
+                                                              3120,
+                                                              974,
+                                                              3424,
+                                                              1328
+                                                            ],
+                                                            "patterns": [
+                                                              "Invoke",
+                                                              "Value"
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TableControl",
+                                                                "class_name": "QTableWidget",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3120,
+                                                                  974,
+                                                                  3424,
+                                                                  1166
+                                                                ],
+                                                                "patterns": [
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "ElegooLabel",
+                                                                "automation_id": "",
+                                                                "name": "Max cavity number",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3120,
+                                                                  1170,
+                                                                  3226,
+                                                                  1200
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CustomControl",
+                                                                "class_name": "ElegooWidgetWrap",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3282,
+                                                                  1170,
+                                                                  3424,
+                                                                  1200
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "ElegooLabel",
+                                                                "automation_id": "",
+                                                                "name": "Check Type",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3120,
+                                                                  1204,
+                                                                  3185,
+                                                                  1234
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CustomControl",
+                                                                "class_name": "ElegooWidgetWrap",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3282,
+                                                                  1204,
+                                                                  3424,
+                                                                  1234
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "CheckBoxControl",
+                                                                "class_name": "QCheckBox",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3120,
+                                                                  1239,
+                                                                  3134,
+                                                                  1253
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value",
+                                                                  "Toggle"
+                                                                ],
+                                                                "toggle_state": 0
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "TextControl",
+                                                                "class_name": "ElegooLabel",
+                                                                "automation_id": "",
+                                                                "name": "Hide all cavity",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3138,
+                                                                  1238,
+                                                                  3217,
+                                                                  1255
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "ButtonControl",
+                                                                "class_name": "ElegooPushButton",
+                                                                "automation_id": "",
+                                                                "name": "Drilling1",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3120,
+                                                                  1259,
+                                                                  3261,
+                                                                  1289
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "ButtonControl",
+                                                                "class_name": "ElegooPushButton",
+                                                                "automation_id": "",
+                                                                "name": "Auto remove",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3283,
+                                                                  1259,
+                                                                  3424,
+                                                                  1289
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "depth": 14,
+                                                                "control_type": "ButtonControl",
+                                                                "class_name": "ElegooPushButton",
+                                                                "automation_id": "",
+                                                                "name": "",
+                                                                "is_enabled": true,
+                                                                "is_offscreen": false,
+                                                                "rect": [
+                                                                  3120,
+                                                                  1293,
+                                                                  3424,
+                                                                  1323
+                                                                ],
+                                                                "patterns": [
+                                                                  "Invoke",
+                                                                  "Value"
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "depth": 11,
+                                                    "control_type": "ButtonControl",
+                                                    "class_name": "ElegooPushButton",
+                                                    "automation_id": "",
+                                                    "name": "Slice",
+                                                    "is_enabled": true,
+                                                    "is_offscreen": false,
+                                                    "rect": [
+                                                      3120,
+                                                      1332,
+                                                      3424,
+                                                      1372
+                                                    ],
+                                                    "patterns": [
+                                                      "Invoke",
+                                                      "Value"
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "QWidget",
+                        "automation_id": "MainWidget.MainWindow.PartListDock.TempInvisibleTitle",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          0,
+                          0,
+                          0
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "CustomizeUI::VoxViewSlider",
+                    "automation_id": "MainWidget.MainWindow.quickViewSlider",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      2845,
+                      260,
+                      3085,
+                      1207
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "Base::VoxQuickWidget",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          2845,
+                          260,
+                          3085,
+                          1207
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "CustomizeUI::VoxDockButton",
+                    "automation_id": "MainWidget.MainWindow.dockBtn",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      3057,
+                      203,
+                      3102,
+                      248
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "Base::VoxQuickWidget",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3057,
+                          203,
+                          3102,
+                          248
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "CustomizeUI::VoxPrepareFuncWidget",
+                    "automation_id": "MainWidget.MainWindow.prepareFuncWidget",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      0,
+                      76,
+                      106,
+                      702
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "Base::VoxQuickWidget",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          76,
+                          106,
+                          702
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "CustomizeUI::ELEGOOViewHomeWidget",
+                    "automation_id": "",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      3042,
+                      91,
+                      3087,
+                      136
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "Base::VoxQuickWidget",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3042,
+                          91,
+                          3087,
+                          136
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "depth": 2,
+                "control_type": "CustomControl",
+                "class_name": "MyTitleBar",
+                "automation_id": "MainWidget.MianWindowTitlebar",
+                "name": "",
+                "is_enabled": true,
+                "is_offscreen": false,
+                "rect": [
+                  0,
+                  0,
+                  3440,
+                  36
+                ],
+                "patterns": [
+                  "Invoke",
+                  "Value"
+                ],
+                "children": [
+                  {
+                    "depth": 3,
+                    "control_type": "TextControl",
+                    "class_name": "LabelTitleBar",
+                    "automation_id": "MainWidget.MianWindowTitlebar.TitleContent",
+                    "name": "ELEGOO SatelLite",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      1665,
+                      0,
+                      1775,
+                      36
+                    ],
+                    "patterns": [
+                      "Invoke"
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "QWidget",
+                    "automation_id": "",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      1775,
+                      0,
+                      3440,
+                      36
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "TextControl",
+                        "class_name": "LabelTitleBar",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          1775,
+                          0,
+                          3302,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "TextControl",
+                        "class_name": "QLabel",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3302,
+                          0,
+                          3311,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "VoxRibbonQuickAccessBar",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          0,
+                          0,
+                          0
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ],
+                        "children": [
+                          {
+                            "depth": 5,
+                            "control_type": "CustomControl",
+                            "class_name": "VoxRibbonButtonGroupWidget",
+                            "automation_id": "",
+                            "name": "",
+                            "is_enabled": true,
+                            "is_offscreen": false,
+                            "rect": [
+                              0,
+                              0,
+                              0,
+                              0
+                            ],
+                            "patterns": [
+                              "Invoke",
+                              "Value"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "ButtonControl",
+                        "class_name": "QPushButton",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3323,
+                          0,
+                          3362,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "ButtonControl",
+                        "class_name": "QPushButton",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3362,
+                          0,
+                          3401,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "ButtonControl",
+                        "class_name": "QPushButton",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          3401,
+                          0,
+                          3440,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "QWidget",
+                    "automation_id": "",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      0,
+                      0,
+                      1665,
+                      36
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ],
+                    "children": [
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "QWidget",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          0,
+                          0,
+                          12,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "GroupControl",
+                        "class_name": "VoxRibbonQuickAccessBar",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          12,
+                          0,
+                          242,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke",
+                          "Value"
+                        ],
+                        "children": [
+                          {
+                            "depth": 5,
+                            "control_type": "CustomControl",
+                            "class_name": "VoxRibbonButtonGroupWidget",
+                            "automation_id": "",
+                            "name": "",
+                            "is_enabled": true,
+                            "is_offscreen": false,
+                            "rect": [
+                              12,
+                              0,
+                              242,
+                              36
+                            ],
+                            "patterns": [
+                              "Invoke",
+                              "Value"
+                            ],
+                            "children": [
+                              {
+                                "depth": 6,
+                                "control_type": "ButtonControl",
+                                "class_name": "VoxRibbonToolButtonQuickAccess",
+                                "automation_id": "",
+                                "name": "",
+                                "is_enabled": true,
+                                "is_offscreen": false,
+                                "rect": [
+                                  12,
+                                  6,
+                                  42,
+                                  30
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ]
+                              },
+                              {
+                                "depth": 6,
+                                "control_type": "ButtonControl",
+                                "class_name": "VoxRibbonToolButtonQuickAccess",
+                                "automation_id": "",
+                                "name": "",
+                                "is_enabled": true,
+                                "is_offscreen": false,
+                                "rect": [
+                                  62,
+                                  6,
+                                  92,
+                                  30
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ]
+                              },
+                              {
+                                "depth": 6,
+                                "control_type": "ButtonControl",
+                                "class_name": "VoxRibbonToolButtonQuickAccess",
+                                "automation_id": "",
+                                "name": "Undo",
+                                "is_enabled": false,
+                                "is_offscreen": false,
+                                "rect": [
+                                  112,
+                                  6,
+                                  142,
+                                  30
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ]
+                              },
+                              {
+                                "depth": 6,
+                                "control_type": "ButtonControl",
+                                "class_name": "VoxRibbonToolButtonQuickAccess",
+                                "automation_id": "",
+                                "name": "Redo",
+                                "is_enabled": false,
+                                "is_offscreen": false,
+                                "rect": [
+                                  162,
+                                  6,
+                                  192,
+                                  30
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ]
+                              },
+                              {
+                                "depth": 6,
+                                "control_type": "ButtonControl",
+                                "class_name": "VoxRibbonToolButtonQuickAccess",
+                                "automation_id": "",
+                                "name": "Save",
+                                "is_enabled": false,
+                                "is_offscreen": false,
+                                "rect": [
+                                  212,
+                                  6,
+                                  242,
+                                  30
+                                ],
+                                "patterns": [
+                                  "Invoke",
+                                  "Value"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "depth": 4,
+                        "control_type": "TextControl",
+                        "class_name": "LabelTitleBar",
+                        "automation_id": "",
+                        "name": "",
+                        "is_enabled": true,
+                        "is_offscreen": false,
+                        "rect": [
+                          242,
+                          0,
+                          1665,
+                          36
+                        ],
+                        "patterns": [
+                          "Invoke"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "depth": 2,
+                "control_type": "GroupControl",
+                "class_name": "CustomizeUI::VoxCentreFuncWidget",
+                "automation_id": "MainWidget.centreFuncWgt",
+                "name": "",
+                "is_enabled": true,
+                "is_offscreen": false,
+                "rect": [
+                  1226,
+                  76,
+                  1877,
+                  213
+                ],
+                "patterns": [
+                  "Invoke",
+                  "Value"
+                ],
+                "children": [
+                  {
+                    "depth": 3,
+                    "control_type": "GroupControl",
+                    "class_name": "Base::VoxQuickWidget",
+                    "automation_id": "",
+                    "name": "",
+                    "is_enabled": true,
+                    "is_offscreen": false,
+                    "rect": [
+                      1226,
+                      76,
+                      1877,
+                      213
+                    ],
+                    "patterns": [
+                      "Invoke",
+                      "Value"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
