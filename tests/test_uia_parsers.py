@@ -11,7 +11,9 @@ from elegoo_satellite_mcp.uia.state import (
     parse_duration_seconds,
     parse_measure_tree,
     parse_plate_state_tree,
+    parse_preferences_page_tree,
     parse_repair_report_tree,
+    parse_resin_calibration_tree,
     parse_slice_settings_tree,
     parse_support_advanced_tree,
 )
@@ -405,4 +407,188 @@ def test_parse_device_detail_and_measure_trees() -> None:
         "deltas": "DX: 10.000 mm, DY: 7.500 mm, DZ: 0.000 mm",
         "p1": "0.000, 0.000, 0.000",
         "p2": "10.000, 7.500, 0.000",
+    }
+
+
+def test_parse_preferences_pages_and_resin_calibration_trees() -> None:
+    general_tree = {
+        "control_type": "WindowControl",
+        "class_name": "OptionsDialogBase",
+        "children": [
+            {
+                "control_type": "GroupControl",
+                "class_name": "OptionsPageGeneralBase",
+                "children": [
+                    {
+                        "control_type": "ComboBoxControl",
+                        "class_name": "VoxComboBox",
+                        "value": "English",
+                        "children": [{"control_type": "ListItemControl", "name": "English"}],
+                    },
+                    {
+                        "control_type": "ComboBoxControl",
+                        "class_name": "VoxComboBox",
+                        "value": "Global",
+                        "children": [{"control_type": "ListItemControl", "name": "China"}],
+                    },
+                    {"control_type": "RadioButtonControl", "name": "Dark", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "Light", "is_selected": False},
+                    {"control_type": "RadioButtonControl", "name": "mm", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "inches", "is_selected": False},
+                    {"control_type": "CheckBoxControl", "class_name": "QCheckBox", "toggle_state": 1},
+                    {"control_type": "SpinnerControl", "class_name": "VoxQuantitySpinBox", "value": "40.000 "},
+                    {"control_type": "CheckBoxControl", "class_name": "QCheckBox", "toggle_state": 0},
+                    {"control_type": "SpinnerControl", "class_name": "VoxQuantitySpinBox", "value": "10.000 "},
+                ],
+            }
+        ],
+    }
+    gen = parse_preferences_page_tree(general_tree)
+    assert gen["section"] == "general"
+    assert gen["values"] == {
+        "language": "English",
+        "available_languages": ["English"],
+        "region": "Global",
+        "available_regions": ["Global", "China"],
+        "theme": "Dark",
+        "unit": "mm",
+        "auto_convert_mm_to_inches": True,
+        "auto_convert_mm_to_inches_max": 40.0,
+        "auto_convert_inches_to_mm": False,
+        "auto_convert_inches_to_mm_max": 10.0,
+    }
+
+    display_tree = {
+        "control_type": "WindowControl",
+        "class_name": "OptionsDialogBase",
+        "children": [
+            {
+                "control_type": "GroupControl",
+                "class_name": "OptionsDisplayPageBase",
+                "children": [
+                    {"control_type": "RadioButtonControl", "name": "Orthographic", "is_selected": False},
+                    {"control_type": "RadioButtonControl", "name": "Perspective", "is_selected": True},
+                    {"control_type": "SpinnerControl", "class_name": "VoxQuantitySpinBox", "value": "20.000"},
+                    {"control_type": "SpinnerControl", "class_name": "VoxQuantitySpinBox", "value": "25.000"},
+                ],
+            }
+        ],
+    }
+    disp = parse_preferences_page_tree(display_tree)
+    assert disp == {
+        "section": "display",
+        "values": {
+            "projection_mode": "Perspective",
+            "build_plate_mesh_x_mm": 20.0,
+            "build_plate_mesh_y_mm": 25.0,
+        },
+    }
+
+    advanced_tree = {
+        "control_type": "WindowControl",
+        "class_name": "OptionsDialogBase",
+        "children": [
+            {
+                "control_type": "GroupControl",
+                "class_name": "OptionsDialogPage",
+                "children": [
+                    {"control_type": "TextControl", "name": "Enable Large Model Reminder"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": False},
+                    {"control_type": "TextControl", "name": "Enable Auto Repair for Models"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": False},
+                    {"control_type": "TextControl", "name": "Enable Cavity Detection"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": False},
+                    {"control_type": "TextControl", "name": "Enable Overlapping Model Detection?"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": False},
+                    {"control_type": "TextControl", "name": "Merge repair pop-ups?"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": False},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": True},
+                    {"control_type": "TextControl", "name": "Back up slice files to folder when exporting"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": False},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": True},
+                    {"control_type": "TextControl", "name": "Save your 3D print history"},
+                    {"control_type": "RadioButtonControl", "name": "On", "is_selected": True},
+                    {"control_type": "RadioButtonControl", "name": "Off", "is_selected": False},
+                ],
+            }
+        ],
+    }
+    adv = parse_preferences_page_tree(advanced_tree)
+    assert adv == {
+        "section": "advanced",
+        "values": {
+            "large_model_reminder": True,
+            "auto_repair_models": True,
+            "cavity_detection": True,
+            "overlapping_model_detection": True,
+            "merge_repair_popups": False,
+            "backup_slice_files": False,
+            "save_print_history": True,
+        },
+    }
+
+    calib_tree = {
+        "control_type": "WindowControl",
+        "class_name": "VoxStart::ResinCalibrationDialog",
+        "children": [
+            {
+                "control_type": "ComboBoxControl",
+                "class_name": "VoxComboBox",
+                "value": "ELEGOO Jupiter 2",
+                "children": [{"control_type": "ListItemControl", "name": "ELEGOO Jupiter 2"}],
+            },
+            {
+                "control_type": "ComboBoxControl",
+                "class_name": "VoxComboBox",
+                "value": "Normal",
+                "children": [
+                    {"control_type": "ListItemControl", "name": "Normal"},
+                    {"control_type": "ListItemControl", "name": "Select more…"},
+                ],
+            },
+            {"control_type": "SpinnerControl", "class_name": "VoxQuantitySpinBox", "value": "3.0"},
+            {"control_type": "SpinnerControl", "class_name": "VoxQuantitySpinBox", "value": "0.5"},
+            {"control_type": "RadioButtonControl", "name": "Default model", "is_selected": True, "is_enabled": True},
+            {
+                "control_type": "ComboBoxControl",
+                "class_name": "VoxComboBox",
+                "value": "GOPRINT_TEST_MODEL2_FINAL_FIXED_8K.stl",
+                "is_enabled": False,
+                "children": [
+                    {"control_type": "ListItemControl", "name": "GOPRINT_TEST_MODEL2_FINAL_FIXED_8K.stl"}
+                ],
+            },
+            {
+                "control_type": "RadioButtonControl",
+                "name": "Import the model from the object list.",
+                "is_selected": False,
+                "is_enabled": False,
+            },
+            {
+                "control_type": "ComboBoxControl",
+                "class_name": "VoxComboBox",
+                "value": "4",
+                "children": [{"control_type": "ListItemControl", "name": "4"}],
+            },
+        ],
+    }
+    calib = parse_resin_calibration_tree(calib_tree)
+    assert calib == {
+        "printer": "ELEGOO Jupiter 2",
+        "available_printers": ["ELEGOO Jupiter 2"],
+        "resin": "Normal",
+        "available_resins": ["Normal"],
+        "optimal_exposure_s": 3.0,
+        "time_step_s": 0.5,
+        "model_source": "default",
+        "default_model": "GOPRINT_TEST_MODEL2_FINAL_FIXED_8K.stl",
+        "default_model_enabled": False,
+        "available_default_models": ["GOPRINT_TEST_MODEL2_FINAL_FIXED_8K.stl"],
+        "object_list_enabled": False,
+        "area_count": 4,
+        "available_area_counts": [4],
     }

@@ -15,7 +15,7 @@ A local **Model Context Protocol (MCP)** server for **ELEGOO SatelLite** resin 3
 ## Prerequisites
 
 - **OS:** Windows 10 or Windows 11 (interactive desktop session)
-- **Slicer:** [ELEGOO SatelLite](https://www.elegoo.com/) installed locally (verified on `v1.0.2.43`, English UI)
+- **Slicer:** [ELEGOO SatelLite](https://www.elegoo.com/) installed locally (verified on `v1.0.2.43`; automatic runtime support for all 18 UI languages via local `Language_*.qm` packs)
 - **Runtime:** [`uv`](https://docs.astral.sh/uv/) (recommended) or Python 3.11 to 3.14
 - **Optional (Layer 2 slice analysis):** [UVtools](https://github.com/sn4k3/UVtools) (`UVtoolsCmd.exe` auto-detected on `PATH` or at `C:\Program Files\UVtools\UVtoolsCmd.exe`)
 
@@ -29,7 +29,7 @@ From a local clone of this repository, run the self-check:
 uv run elegoo-satellite-mcp --doctor
 ```
 
-`--doctor` verifies interactive Windows desktop access, locates `ELEGOO SatelLite.exe`, `%APPDATA%\ELEGOO SatelLite`, and `UVtoolsCmd.exe`, and checks for Administrator privilege mismatches or non-English UI settings.
+`--doctor` verifies interactive Windows desktop access, locates `ELEGOO SatelLite.exe`, `%APPDATA%\ELEGOO SatelLite`, and `UVtoolsCmd.exe`, detects the active UI language and `.qm` translation catalog, and checks for Administrator privilege mismatches.
 
 ### 2. Configure your MCP client
 
@@ -80,7 +80,7 @@ If you installed the package globally with `uv tool install .` (or once publishe
 }
 ```
 
-## Available tools (37)
+## Available tools (39)
 
 ### Layer 1A: Read-only inspection and diagnostics
 
@@ -119,6 +119,8 @@ If you installed the package globally with `uv tool install .` (or once publishe
 | `satellite_collision_check` | Run **Collision Detection** (`Manual` or `Auto`), return collision groups, and optionally click **Remove Collision**. |
 | `satellite_slice_settings` | Read and update Printer, Resin, Slice, and Advanced parameters in **Edit Printer** (layer height, exposure, wait times, anti-aliasing, blur, scale, PWM, tolerance). |
 | `satellite_support_settings` | Read and update Support **Advanced Mode** parameters (Critical Angle, Spacing, Tip Width, Z Lift, Contact Points, Tree, Baseboard/Raft, Filter) and optionally generate supports. |
+| `satellite_preferences` | Read and update SatelLite **Preferences** across **General** (language, region, theme, unit, auto-convert), **Display** (projection mode, build plate mesh), and **Advanced** (repair/cavity/overlap toggles, backup, print history). |
+| `satellite_resin_calibration` | Read, configure, and optionally slice SatelLite's multi-area **Resin calibration** test (printer, resin, optimal exposure time, time step, default/object-list model, area count). |
 | `satellite_apply_supports` | Open the Support module, select an EVO, Tree, or custom `.satsup` preset, and run **Generate Auto Support**. |
 | `satellite_slice` | Trigger **Slice**, wait for the **Preview** tab to finish loading, and return post-slice telemetry. |
 | `satellite_export` | Export `.goo` or `.ctb` files via **Save Slice File** and close `DialogVDTComplete` automatically. |
@@ -144,12 +146,13 @@ Standard Windows install paths are detected automatically. Set environment varia
 | `SATELLITE_APPDATA` | `%APPDATA%\ELEGOO SatelLite` | User SatelLite data and profile directory |
 | `UVTOOLS_CMD` | `C:\Program Files\UVtools\UVtoolsCmd.exe` (or `PATH`) | Path to `UVtoolsCmd.exe` |
 | `SATELLITE_SCREENSHOT_DIR` | `%TEMP%\elegoo-satellite-mcp\screenshots` | Default output folder for `satellite_screenshot` |
+| `SATELLITE_LANGUAGE_QM` | *(auto-detected)* | Optional path or filename override for a `Language_*.qm` pack |
 | `SATELLITE_TIMEOUT_S` | `30` | Default per-action UIA timeout in seconds |
 | `SATELLITE_SLICE_TIMEOUT_S` | `180` | Default maximum wait time for `satellite_slice` in seconds |
 
 ## Limitations and roadmap
 
-- **English UI required in `v0.1.0`:** SatelLite ships 17 `.qm` translation packs. Selectors in `v0.1.0` target the English UI (`local_index=1`), and `satellite_doctor` warns if another language is active.
+- **All 18 SatelLite UI languages supported at runtime:** `elegoo-satellite-mcp` reads the user's locally installed `Language_*.qm` packs at runtime (no Elegoo translation files are bundled in this repo) and auto-detects the active UI language by fingerprinting `VoxRibbonBar` tabs. Both canonical English and localized inputs are accepted across tools.
 - **No manual 3D viewport sculpting:** Dragging individual support tips in the OpenGL viewport remains manual. This server focuses on preset-driven EVO/Tree support generation and offline `UVtoolsCmd` verification.
 - **Matching Windows privilege levels:** Run ELEGOO SatelLite and your MCP client at the same privilege level (both as a standard user). Windows UIPI blocks UIA calls from a standard-user process into an elevated Administrator window.
 - **`v0.2.0` roadmap:** Optional local LAN printer discovery, status telemetry, and `.goo` upload over Elegoo **SDCP v3** (Saturn 4 Ultra / 16K, Mars 5 Ultra, Jupiter 2).

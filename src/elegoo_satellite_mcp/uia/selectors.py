@@ -1,8 +1,10 @@
 """Versioned Windows UIA selector registry for ELEGOO SatelLite (v1.0.2.x / VoxelDance 4.1).
 
-Isolating all ``AutomationId`` values, Qt ``ClassName`` identifiers, English UI labels,
-and floating ``QQuickWidget`` toolbar ratios in one module lets contributors update
-support for future SatelLite releases in a single file using ``scripts/probe_uia.py``.
+Isolating all ``AutomationId`` values, Qt ``ClassName`` identifiers, canonical English
+fallback labels, and floating ``QQuickWidget`` toolbar ratios in one module lets
+contributors update support for future SatelLite releases in a single file using
+``scripts/probe_uia.py``. Runtime localization across all 18 SatelLite UI languages is
+handled by :mod:`elegoo_satellite_mcp.uia.i18n`.
 """
 
 from __future__ import annotations
@@ -31,7 +33,19 @@ class SatelLiteSelectors:
     main_frame_id: str = "MainWidget"
     title_bar_id: str = "MainWidget.MianWindowTitlebar"
     title_label_id: str = "MainWidget.MianWindowTitlebar.TitleContent"
+    quick_access_btn_class: str = "VoxRibbonToolButtonQuickAccess"
     ribbon_bar_id: str = "MainWidget.MainWindow.VoxRibbonBar"
+
+    # Top-left application menu (ElegooMenu), Preferences, and Resin Calibration dialogs
+    app_menu_id: str = "MainWidget.MainWindow.preference"
+    app_menu_class: str = "ElegooMenu"
+    preferences_dialog_id: str = "MainWidget.MainWindow.ElegooOptionsDialog"
+    preferences_dialog_class: str = "OptionsDialogBase"
+    preferences_general_page_class: str = "OptionsPageGeneralBase"
+    preferences_display_page_class: str = "OptionsDisplayPageBase"
+    preferences_advanced_page_class: str = "OptionsDialogPage"
+    resin_calibration_dialog_id: str = "MainWidget.MainWindow.ResinCalibrationDialog"
+    resin_calibration_dialog_class: str = "VoxStart::ResinCalibrationDialog"
 
     # Ribbon tab action names
     tab_start: str = "Start"

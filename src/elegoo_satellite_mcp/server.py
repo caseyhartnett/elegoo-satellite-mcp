@@ -13,6 +13,7 @@ from elegoo_satellite_mcp.config import AppConfig
 from elegoo_satellite_mcp.profiles.reader import list_local_profiles
 from elegoo_satellite_mcp.types import (
     BooleanOperation,
+    CalibrationModelSource,
     CavityCheckType,
     ImportPlacement,
     LabelAlignment,
@@ -21,6 +22,7 @@ from elegoo_satellite_mcp.types import (
     MergeSplitAction,
     ModelsScope,
     PartAction,
+    PreferenceSection,
     ProfileListResult,
     ProfileSourceFilter,
     TransformMode,
@@ -42,9 +44,11 @@ from elegoo_satellite_mcp.uia.actions_extended import (
     boolean_parts,
     configure_holes_tool,
     configure_label_tool,
+    configure_resin_calibration,
     cut_part,
     duplicate_part_array,
     hollow_part,
+    manage_preferences,
     manage_slice_settings,
     manage_support_settings,
     measure_parts,
@@ -89,7 +93,7 @@ DESTRUCTIVE_ANNOTATIONS: Final[ToolAnnotations] = ToolAnnotations(
 def create_mcp_server(config: AppConfig | None = None) -> MCPServer:
     """Create and configure the ``elegoo-satellite-mcp`` :class:`MCPServer` instance.
 
-    Registers all 37 MCP tools across three layers:
+    Registers all 39 MCP tools across three layers:
     - Layer 1A: Read-only SatelLite UIA inspection, offline profile search, device details,
       and screenshots.
     - Layer 1B: Modal-safe SatelLite GUI macro actions (launch, import, transform, duplicate,
@@ -1296,6 +1300,117 @@ def create_mcp_server(config: AppConfig | None = None) -> MCPServer:
             generate_after=generate_after,
             exit_support_mode=exit_support_mode,
             worker_timeout_s=120.0,
+        )
+
+    @mcp.tool(
+        annotations=ACTION_ANNOTATIONS,
+        description=(
+            "Read and optionally update ELEGOO SatelLite application Preferences across General "
+            "(language, region, theme, unit, mm/inch auto-conversion), Display (projection mode, "
+            "build plate mesh X/Y), and Advanced (large model reminder, auto repair, cavity/overlap "
+            "detection, merge repair pop-ups, slice backup, 3D print history)."
+        ),
+    )
+    async def satellite_preferences(
+        section: Annotated[
+            PreferenceSection,
+            Field(description="Preference tab(s) to read: 'all', 'general', 'display', or 'advanced'."),
+        ] = "all",
+        updates: Annotated[
+            dict[str, str | int | float | bool] | None,
+            Field(
+                description=(
+                    "Optional flat map of preference keys to new values (e.g., {'theme': 'Dark', "
+                    "'projection_mode': 'Perspective', 'build_plate_mesh_x_mm': 20.0, "
+                    "'backup_slice_files': true}). Omit to read current preferences without saving."
+                ),
+            ),
+        ] = None,
+        save: Annotated[
+            bool,
+            Field(description="Click 'Save' when updates are provided (False leaves changes unsaved)."),
+        ] = True,
+        close_dialog: Annotated[
+            bool,
+            Field(description="Close the Preferences dialog via 'Cancel' when reading or not saving."),
+        ] = True,
+    ) -> dict[str, Any]:
+        """Read or update ELEGOO SatelLite Preferences (General, Display, Advanced)."""
+        return await uia_worker.run(
+            manage_preferences,
+            cfg,
+            section=section,
+            updates=updates,
+            save=save,
+            close_dialog=close_dialog,
+            worker_timeout_s=45.0,
+        )
+
+    @mcp.tool(
+        annotations=ACTION_ANNOTATIONS,
+        description=(
+            "Read, configure, and optionally slice SatelLite's multi-area Resin Calibration test "
+            "(Select printer, Select resin, Optimal exposure time, Time step, Default vs Object List "
+            "model, Number of areas, and 'Slice calibration model')."
+        ),
+    )
+    async def satellite_resin_calibration(
+        printer: Annotated[
+            str,
+            Field(description="Optional printer name to select in Resin Calibration (e.g., 'ELEGOO Jupiter 2')."),
+        ] = "",
+        resin: Annotated[
+            str,
+            Field(description="Optional resin profile name to select in Resin Calibration."),
+        ] = "",
+        optimal_exposure_s: Annotated[
+            float | None,
+            Field(ge=1.0, le=999.0, description="Optimal exposure time in seconds (1.0-999.0)."),
+        ] = None,
+        time_step_s: Annotated[
+            float | None,
+            Field(ge=0.1, le=2.0, description="Exposure time step per area in seconds (0.1-2.0)."),
+        ] = None,
+        model_source: Annotated[
+            CalibrationModelSource | None,
+            Field(description="Optional test model source: 'default' or 'object_list'."),
+        ] = None,
+        default_model: Annotated[
+            str,
+            Field(description="Optional default calibration test model name when the dropdown is enabled."),
+        ] = "",
+        area_count: Annotated[
+            int | None,
+            Field(ge=1, description="Optional number of exposure test areas (e.g., 4)."),
+        ] = None,
+        slice_model: Annotated[
+            bool,
+            Field(description="Click 'Slice calibration model' and wait for Preview telemetry."),
+        ] = False,
+        close_dialog: Annotated[
+            bool,
+            Field(description="Close the Resin Calibration dialog afterwards when slice_model is False."),
+        ] = True,
+        timeout_s: Annotated[
+            float,
+            Field(gt=0, description="Maximum seconds to wait for calibration slicing when slice_model is True."),
+        ] = 180.0,
+    ) -> dict[str, Any]:
+        """Read, configure, or slice SatelLite's multi-area Resin Calibration dialog."""
+        return await uia_worker.run(
+            configure_resin_calibration,
+            cfg,
+            printer=printer,
+            resin=resin,
+            optimal_exposure_s=optimal_exposure_s,
+            time_step_s=time_step_s,
+            model_source=model_source or "",
+            default_model=default_model,
+            area_count=area_count,
+            slice_model=slice_model,
+            close_dialog=close_dialog,
+            timeout_s=timeout_s,
+            worker_timeout_s=(timeout_s + 15.0) if slice_model else 45.0,
         )
 
     # ------------------------------------------------------------------

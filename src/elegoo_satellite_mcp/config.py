@@ -209,9 +209,27 @@ def read_satellite_language_setting(appdata_dir: Path | None) -> LanguageSetting
             "local_index": idx or None,
             "language": lang,
             "is_english": idx in ("", "1"),
+            "detection_source": "local_ini",
         }
     except Exception as exc:
         return {"detected": False, "local_index": None, "language": "unknown", "error": str(exc)}
+
+
+def list_language_qm_files(install_dir: Path | None) -> list[Path]:
+    """List installed ELEGOO SatelLite ``Language_*.qm`` translation packs.
+
+    Args:
+        install_dir: SatelLite installation root directory, or ``None``.
+
+    Returns:
+        Sorted list of discovered ``Language_*.qm`` paths.
+    """
+    if not install_dir or not _safe_is_dir(install_dir):
+        return []
+    try:
+        return sorted(p for p in install_dir.glob("Language_*.qm") if _safe_is_file(p))
+    except OSError:
+        return []
 
 
 def get_pe_file_version(exe_path: Path | None) -> str | None:
@@ -271,6 +289,7 @@ __all__ = [
     "DEFAULT_UVTOOLS_PATHS",
     "LANGUAGE_INDEX_MAP",
     "get_pe_file_version",
+    "list_language_qm_files",
     "read_satellite_language_setting",
     "resolve_satellite_appdata",
     "resolve_satellite_exe",

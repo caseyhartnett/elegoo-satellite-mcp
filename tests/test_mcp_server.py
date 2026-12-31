@@ -48,6 +48,8 @@ EXPECTED_TOOLS = {
     "satellite_collision_check",
     "satellite_slice_settings",
     "satellite_support_settings",
+    "satellite_preferences",
+    "satellite_resin_calibration",
     # Layer 2: UVtools CLI
     "slice_inspect",
     "slice_analyze",

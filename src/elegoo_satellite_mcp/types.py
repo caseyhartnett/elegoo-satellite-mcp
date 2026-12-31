@@ -54,6 +54,12 @@ LabelDirection: TypeAlias = Literal["Inside", "Outside"]
 MeasureType: TypeAlias = Literal["Point to Point", "Point to Build Plate"]
 """Supported measurement modes in SatelLite's Measures panel."""
 
+PreferenceSection: TypeAlias = Literal["all", "general", "display", "advanced"]
+"""Preference sections available in SatelLite's ElegooOptionsDialog."""
+
+CalibrationModelSource: TypeAlias = Literal["default", "object_list"]
+"""Model source radio options in SatelLite's Resin Calibration dialog."""
+
 ScalarValue: TypeAlias = bool | int | float | str
 """Coerced scalar value parsed from UVtools plain-text key-value output."""
 
@@ -75,12 +81,16 @@ IssueBucket: TypeAlias = Literal[
 
 
 class LanguageSetting(TypedDict):
-    """Result of reading ELEGOO SatelLite's `local.ini` UI language setting."""
+    """Result of detecting ELEGOO SatelLite's active UI language and ``.qm`` catalog."""
 
     detected: bool
     local_index: str | None
     language: str
     is_english: NotRequired[bool]
+    qm_file: NotRequired[str | None]
+    catalog_loaded: NotRequired[bool]
+    detection_source: NotRequired[str]
+    available_qm_packs: NotRequired[int]
     error: NotRequired[str]
 
 
@@ -180,6 +190,7 @@ class UIAControlNode(TypedDict):
     rect: list[int] | None
     value: NotRequired[str]
     toggle_state: NotRequired[int]
+    is_selected: NotRequired[bool]
     children: NotRequired[list[UIAControlNode]]
 
 
@@ -287,6 +298,7 @@ class UVtoolsCommandResult(TypedDict):
 
 __all__ = [
     "BooleanOperation",
+    "CalibrationModelSource",
     "CavityCheckState",
     "CavityCheckType",
     "CavityEntry",
@@ -305,6 +317,7 @@ __all__ = [
     "PlateParts",
     "PlateState",
     "PlateTelemetry",
+    "PreferenceSection",
     "ProfileListResult",
     "ProfileOrigin",
     "ProfileSourceFilter",

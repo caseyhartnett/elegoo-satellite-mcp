@@ -18,32 +18,51 @@ from elegoo_satellite_mcp.uia.actions import (
     _close_subpanel_if_open,
     _exit_support_mode_if_active,
     _find_all_by_class,
+    _find_button_any,
     _find_by_id_suffix,
+    _find_checkbox_any,
     _find_child_by_class,
+    _find_text_any,
     _get_live_combo_items,
     _invoke_async,
     _list_part_tree_items,
     _match_tree_item,
     _prepare_for_dock_action,
     _require_ready_window,
+    _select_combo_any,
     _select_combo_item,
+    _select_radio_any,
     _switch_ribbon_tab,
     _wait_for_child_panel,
     _wait_until_no_blocking_modals,
     _walk_descendants,
+)
+from elegoo_satellite_mcp.uia.i18n import (
+    SUPPORT_PARAM_CONTEXTS,
+    LocaleCatalog,
+    load_catalog_for_language,
+    resolve_active_catalog,
+    resolve_language_display_name,
 )
 from elegoo_satellite_mcp.uia.selectors import SELECTORS
 from elegoo_satellite_mcp.uia.state import (
     parse_collision_check_tree,
     parse_device_detail_tree,
     parse_measure_tree,
+    parse_preferences_page_tree,
     parse_repair_report_tree,
+    parse_resin_calibration_tree,
     parse_slice_settings_tree,
     parse_support_advanced_tree,
     read_live_plate_state,
     serialize_uia_subtree,
 )
-from elegoo_satellite_mcp.uia.window import find_main_window, inspect_open_dialogs
+from elegoo_satellite_mcp.uia.window import (
+    ensure_restored,
+    enumerate_satellite_hwnds,
+    find_main_window,
+    inspect_open_dialogs,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers for setting Qt spinners, checkboxes, radios, and edits reliably
@@ -81,27 +100,17 @@ def _set_checkbox(ctrl: Any, desired: bool) -> bool:
             return False
 
 
-def _select_radio_by_name(panel: Any, label: str) -> bool:
-    """Select a ``RadioButtonControl`` by exact display name inside ``panel``."""
-    radio = panel.RadioButtonControl(searchDepth=14, Name=label)
-    if not radio.Exists(0.35, 0):
-        return False
-    try:
-        radio.GetSelectionItemPattern().Select()
-        return True
-    except Exception:
-        try:
-            radio.GetInvokePattern().Invoke()
-            return True
-        except Exception:
-            return False
-
-
-def _select_target_part(ctrl: Any, part_name: str) -> tuple[str | None, dict[str, Any] | None]:
+def _select_target_part(
+    ctrl: Any,
+    part_name: str,
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
     """Select a loaded part in ``PartListDock`` (defaults to first part when omitted)."""
+    cat = catalog or resolve_active_catalog(main_ctrl=ctrl)
     dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
     tree = dock.TreeControl(searchDepth=10)
-    part_items = _list_part_tree_items(tree) if tree.Exists(1.0, 0) else []
+    part_items = _list_part_tree_items(tree, catalog=cat) if tree.Exists(1.0, 0) else []
     if not part_items:
         return None, {"ok": False, "error": "No parts loaded on build plate."}
     target = _match_tree_item(part_items, part_name)
@@ -444,7 +453,17 @@ def hollow_part(
     if hollow_type.strip():
         combos = _find_all_by_class(panel, SELECTORS.combo_box_class)
         if combos:
-            _select_combo_item(combos[0], hollow_type)
+            catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+            ht_lower = hollow_type.strip().lower()
+            if ht_lower == "inside hollow":
+                ht_candidates = catalog.labels("hollow_inside")
+            elif ht_lower == "outside hollow":
+                ht_candidates = catalog.labels("hollow_outside")
+            else:
+                ht_candidates = catalog.translate_english_label(
+                    hollow_type, contexts=("DockWidgetPerf", "DialogHollow", "PageHollow")
+                )
+            _select_combo_any(combos[0], ht_candidates)
 
     if infill_enabled is not None:
         chk = _find_by_id_suffix(panel, SELECTORS.hollow_infill_chk_suffix)
@@ -550,7 +569,11 @@ def configure_holes_tool(
     if hole_form.strip():
         combos = _find_all_by_class(panel, SELECTORS.combo_box_class)
         if combos:
-            _select_combo_item(combos[0], hole_form)
+            catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+            _select_combo_any(
+                combos[0],
+                catalog.translate_english_label(hole_form, contexts=("DockWidgetPerf", "PagePerf")),
+            )
 
     # 3 VoxQuantitySpinBox: [Protrusion Length, Radius outer circle, Radius inner circle]
     spins = _find_all_by_class(panel, "VoxQuantitySpinBox")
@@ -623,8 +646,9 @@ def repair_part_mesh(
         return {"ok": False, "error": "Automatic Repair panel did not open."}
 
     time.sleep(0.5)
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
     tree = serialize_uia_subtree(panel, max_depth=16, max_nodes=800)
-    report = parse_repair_report_tree(tree) if tree is not None else {}
+    report = parse_repair_report_tree(tree, catalog=catalog) if tree is not None else {}
 
     if apply:
         ok_btn = _find_by_id_suffix(panel, SELECTORS.repair_ok_btn_suffix)
@@ -702,8 +726,9 @@ def cut_part(
     if panel is None:
         return {"ok": False, "error": "Cut (SectionCut) panel did not open."}
 
-    scope_label = "All Models" if models_scope.strip().lower() == "all" else "Selected Models"
-    _select_radio_by_name(panel, scope_label)
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+    scope_key = "scope_all_models" if models_scope.strip().lower() == "all" else "scope_selected_models"
+    _select_radio_any(panel, catalog.labels(scope_key), search_depth=14)
 
     axis_upper = axis.strip().upper()
     axis_suffix_map = {
@@ -732,13 +757,13 @@ def cut_part(
                 _set_edit_or_spinner(sp, val, decimals=dec)
 
     if remove_original is not None:
-        chk = panel.CheckBoxControl(searchDepth=14, Name="Remove Original Model")
-        if chk.Exists(0.3, 0):
+        chk = _find_checkbox_any(panel, catalog.labels("cut_remove_original"), search_depth=14)
+        if chk is not None:
             _set_checkbox(chk, remove_original)
 
     if use_boundary is not None:
-        chk = panel.CheckBoxControl(searchDepth=14, Name="Use plane boundary")
-        if chk.Exists(0.3, 0):
+        chk = _find_checkbox_any(panel, catalog.labels("cut_use_plane_boundary"), search_depth=14)
+        if chk is not None:
             _set_checkbox(chk, use_boundary)
             time.sleep(0.15)
 
@@ -906,20 +931,21 @@ def merge_or_split_parts(
         if part_err:
             return part_err
 
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
     _click_toolbar_ratio(ctrl, SELECTORS.top_toolbar_id, act)
     msg_box = _wait_for_panel_by_class(ctrl, SELECTORS.message_box_class, timeout_s=4.0)
     clicked_button = ""
     if msg_box is not None:
-        target_btn_name = "Yes" if retain_original else "No"
-        btn = msg_box.ButtonControl(searchDepth=10, Name=target_btn_name)
-        if btn.Exists(0.5, 0):
+        target_key = "btn_yes" if retain_original else "btn_no"
+        btn, matched_lbl = _find_button_any(msg_box, catalog.labels(target_key), search_depth=10)
+        if btn is not None:
             _invoke_async(btn)
-            clicked_button = target_btn_name
+            clicked_button = matched_lbl
         else:
-            ok_btn = msg_box.ButtonControl(searchDepth=10, Name="OK")
-            if ok_btn.Exists(0.3, 0):
+            ok_btn, ok_lbl = _find_button_any(msg_box, catalog.labels("btn_ok"), search_depth=10)
+            if ok_btn is not None:
                 _invoke_async(ok_btn)
-                clicked_button = "OK"
+                clicked_button = ok_lbl
 
     _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.8, timeout_s=45.0)
     after = read_live_plate_state(config)
@@ -1032,8 +1058,9 @@ def configure_label_tool(
             _set_edit_or_spinner(spin, depth_mm, decimals=3)
 
     if direction.strip():
-        dir_label = "Outside" if direction.strip().lower() == "outside" else "Inside"
-        _select_radio_by_name(panel, dir_label)
+        catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+        dir_key = "label_dir_outside" if direction.strip().lower() == "outside" else "label_dir_inside"
+        _select_radio_any(panel, catalog.labels(dir_key), search_depth=14)
 
     if apply:
         ok_btn = _find_by_id_suffix(panel, SELECTORS.label_confirm_btn_suffix)
@@ -1089,10 +1116,20 @@ def measure_parts(
         if panel is None:
             return {"ok": False, "error": "Measures panel did not open."}
 
+    catalog = resolve_active_catalog(main_ctrl=ctrl)
     if measure_type.strip():
         combo = _find_by_id_suffix(panel, SELECTORS.measure_type_combo_suffix)
         if combo is not None:
-            _select_combo_item(combo, measure_type)
+            mt_lower = measure_type.strip().lower()
+            if mt_lower == "point to point":
+                mt_candidates = catalog.labels("measure_point_to_point")
+            elif mt_lower == "point to build plate":
+                mt_candidates = catalog.labels("measure_point_to_plate")
+            else:
+                mt_candidates = catalog.translate_english_label(
+                    measure_type, contexts=("CmdMeasurement", "DialogMeasure")
+                )
+            _select_combo_any(combo, mt_candidates)
             time.sleep(0.2)
 
     if reset:
@@ -1102,7 +1139,7 @@ def measure_parts(
             time.sleep(0.2)
 
     tree = serialize_uia_subtree(panel, max_depth=16, max_nodes=400)
-    reading = parse_measure_tree(tree) if tree is not None else {}
+    reading = parse_measure_tree(tree, catalog=catalog) if tree is not None else {}
 
     if close_panel:
         _close_subpanel_if_open(ctrl, SELECTORS.measure_panel_id, SELECTORS.panel_close_btn_suffix)
@@ -1135,18 +1172,19 @@ def run_collision_check(
     Returns:
         Result dictionary with ``collision_check`` results and updated ``parts``.
     """
-    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True, config=config)
     if err:
         return err
     assert ctrl is not None and meta is not None
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
 
     dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
     if not dock.Exists(1.0, 0):
         return {"ok": False, "error": "PartListDock not visible on Prepare tab."}
 
     # Activate the Collision Detection sub-tab inside WidgetModelCheck
-    col_lbl = dock.TextControl(searchDepth=18, Name=SELECTORS.label_collision_detection)
-    if col_lbl.Exists(0.5, 0):
+    col_lbl = _find_text_any(dock, catalog.labels("label_collision_detection"), search_depth=18)
+    if col_lbl is not None:
         parent_tab = col_lbl.GetParentControl()
         if parent_tab is not None:
             try:
@@ -1167,11 +1205,20 @@ def run_collision_check(
     if detection_type.strip():
         combo = _find_child_by_class(col_widget, SELECTORS.combo_box_class, max_depth=8)
         if combo is not None:
-            _select_combo_item(combo, detection_type)
+            dt_lower = detection_type.strip().lower()
+            if dt_lower == "manual":
+                dt_candidates = catalog.labels("option_manual")
+            elif dt_lower == "auto":
+                dt_candidates = catalog.labels("option_auto")
+            else:
+                dt_candidates = catalog.translate_english_label(
+                    detection_type, contexts=("DialogCollision", "DialogHollow")
+                )
+            _select_combo_any(combo, dt_candidates)
             time.sleep(0.15)
 
-    start_lbl = col_widget.TextControl(searchDepth=8, Name=SELECTORS.label_start_detection)
-    if not start_lbl.Exists(0.5, 0):
+    start_lbl = _find_text_any(col_widget, catalog.labels("label_start_detection"), search_depth=8)
+    if start_lbl is None:
         return {"ok": False, "error": "'Start Detection' button not found in Collision Detection panel."}
     start_btn = start_lbl.GetParentControl()
     if start_btn is None:
@@ -1181,13 +1228,13 @@ def run_collision_check(
     _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=1.0, timeout_s=45.0)
 
     if remove_collisions:
-        rem_btn = col_widget.ButtonControl(searchDepth=8, Name=SELECTORS.label_remove_collision)
-        if rem_btn.Exists(0.5, 0) and rem_btn.IsEnabled:
+        rem_btn, _ = _find_button_any(col_widget, catalog.labels("label_remove_collision"), search_depth=8)
+        if rem_btn is not None and rem_btn.IsEnabled:
             _invoke_async(rem_btn)
             _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.8, timeout_s=30.0)
 
     tree = serialize_uia_subtree(col_widget, max_depth=12, max_nodes=400)
-    parsed = parse_collision_check_tree(tree) if tree is not None else {}
+    parsed = parse_collision_check_tree(tree, catalog=catalog) if tree is not None else {}
     after = read_live_plate_state(config)
     return {
         "ok": True,
@@ -1219,31 +1266,36 @@ SLICE_PARAM_AID_MAP: dict[str, tuple[str, int]] = {
 }
 
 SLICE_PARAM_LABEL_MAP: dict[str, tuple[str, str, int]] = {
-    "machine_name": ("Machine Name", "edit", -1),
-    "notes": ("Notes", "edit", -1),
-    "layer_height_mm": ("Layer Height", "spin", 3),
-    "bottom_layer_count": ("Bottom Layer Count", "spin", 0),
-    "transition_layers": ("Transition Layers", "spin", 0),
-    "anti_aliasing_level": ("Anti-Aliasing Level", "combo", -1),
-    "gray_level": ("Gray Level", "combo", -1),
-    "image_blur_level": ("Image Blur Level", "combo", -1),
-    "scale_factor_x": ("Scale Factor X", "spin", 4),
-    "scale_factor_y": ("Scale Factor Y", "spin", 4),
-    "scale_factor_z": ("Scale Factor Z", "spin", 4),
-    "bottom_light_pwm": ("Bottom Light PWM", "spin", 0),
-    "light_pwm": ("Light PWM", "spin", 0),
-    "tolerance_compensation_mm": ("Tolerance Compensation", "spin", 3),
+    "machine_name": ("slice_machine_name", "edit", -1),
+    "notes": ("slice_notes", "edit", -1),
+    "layer_height_mm": ("slice_layer_height", "spin", 3),
+    "bottom_layer_count": ("slice_bottom_layer_count", "spin", 0),
+    "transition_layers": ("slice_transition_layers", "spin", 0),
+    "anti_aliasing_level": ("slice_anti_aliasing_level", "combo", -1),
+    "gray_level": ("slice_gray_level", "combo", -1),
+    "image_blur_level": ("slice_image_blur_level", "combo", -1),
+    "scale_factor_x": ("slice_scale_factor_x", "spin", 4),
+    "scale_factor_y": ("slice_scale_factor_y", "spin", 4),
+    "scale_factor_z": ("slice_scale_factor_z", "spin", 4),
+    "bottom_light_pwm": ("slice_bottom_light_pwm", "spin", 0),
+    "light_pwm": ("slice_light_pwm", "spin", 0),
+    "tolerance_compensation_mm": ("slice_tolerance_compensation", "spin", 3),
 }
 
 
-def _open_edit_printer_page(main_ctrl: Any) -> Any | None:
+def _open_edit_printer_page(
+    main_ctrl: Any,
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> Any | None:
     """Ensure ``VoxStart::DeviceInfo_Central_ParamWidget`` is open via Prepare's ActionComboBox."""
-    existing = _find_child_by_class(main_ctrl, SELECTORS.device_info_param_class, max_depth=14)
-    if existing is not None:
-        return existing
+    probe = main_ctrl.Control(searchDepth=14, ClassName=SELECTORS.device_info_param_class)
+    if probe.Exists(0.2, 0):
+        return probe
 
-    _switch_ribbon_tab(main_ctrl, SELECTORS.tab_prepare)
-    _exit_support_mode_if_active(main_ctrl)
+    cat = catalog or resolve_active_catalog(main_ctrl=main_ctrl)
+    _switch_ribbon_tab(main_ctrl, SELECTORS.tab_prepare, catalog=cat)
+    _exit_support_mode_if_active(main_ctrl, catalog=cat)
     _close_all_non_blocking_panels(main_ctrl)
 
     dock = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
@@ -1254,35 +1306,44 @@ def _open_edit_printer_page(main_ctrl: Any) -> Any | None:
     if action_combo is None:
         return None
 
-    chosen = _select_combo_item(action_combo, "Edit Printer")
-    if chosen is None:
-        try:
-            action_combo.Click(simulateMove=False)
-            time.sleep(0.35)
-            chosen = _select_combo_item(action_combo, "Edit Printer")
-            if chosen is None:
-                # Qt popup menus/lists may mount directly under main_ctrl
-                for candidate in _walk_descendants(main_ctrl, max_depth=4):
-                    if candidate.ControlTypeName in ("ListItemControl", "MenuItemControl"):
-                        if (candidate.Name or "").strip().lower() == "edit printer":
-                            try:
-                                candidate.GetSelectionItemPattern().Select()
-                            except Exception:
-                                candidate.GetInvokePattern().Invoke()
-                            chosen = "Edit Printer"
-                            break
-        except Exception:
-            pass
+    edit_labels = cat.labels("label_edit_printer")
+    edit_labels_lower = {lbl.lower() for lbl in edit_labels}
+    try:
+        main_ctrl.SetActive()
+        time.sleep(0.15)
+        action_combo.Click(simulateMove=False)
+        time.sleep(0.4)
+        clicked = False
+        for item in _walk_descendants(action_combo, max_depth=4):
+            if item.ControlTypeName == "ListItemControl" and (item.Name or "").strip().lower() in edit_labels_lower:
+                item.Click(simulateMove=False)
+                clicked = True
+                break
+        if not clicked:
+            # Qt popup menus/lists may mount directly under main_ctrl
+            for candidate in _walk_descendants(main_ctrl, max_depth=4):
+                if candidate.ControlTypeName in ("ListItemControl", "MenuItemControl"):
+                    if (candidate.Name or "").strip().lower() in edit_labels_lower:
+                        try:
+                            candidate.Click(simulateMove=False)
+                        except Exception:
+                            candidate.GetInvokePattern().Invoke()
+                        clicked = True
+                        break
+        if not clicked:
+            _select_combo_any(action_combo, edit_labels)
+    except Exception:
+        _select_combo_any(action_combo, edit_labels)
 
     deadline = time.time() + 4.0
     while time.time() < deadline:
         time.sleep(0.3)
-        page = _find_child_by_class(main_ctrl, SELECTORS.device_info_param_class, max_depth=14)
-        if page is not None:
+        page = main_ctrl.Control(searchDepth=14, ClassName=SELECTORS.device_info_param_class)
+        if page.Exists(0.25, 0):
             return page
 
     # Fallback: switch to Start tab and activate the Device sidebar view
-    _switch_ribbon_tab(main_ctrl, SELECTORS.tab_start)
+    _switch_ribbon_tab(main_ctrl, SELECTORS.tab_start, catalog=cat)
     dev_btn = _find_by_id_suffix(main_ctrl, ".buttonSelectDevice", max_depth=12)
     if dev_btn is not None:
         try:
@@ -1290,7 +1351,8 @@ def _open_edit_printer_page(main_ctrl: Any) -> Any | None:
             time.sleep(0.5)
         except Exception:
             pass
-    return _find_child_by_class(main_ctrl, SELECTORS.device_info_param_class, max_depth=14)
+    page = main_ctrl.Control(searchDepth=14, ClassName=SELECTORS.device_info_param_class)
+    return page if page.Exists(0.5, 0) else None
 
 
 def manage_slice_settings(
@@ -1317,13 +1379,13 @@ def manage_slice_settings(
     Returns:
         Result dictionary with ``settings``, ``applied_keys``, ``unknown_keys``, and ``saved``.
     """
-    _ = config
     ctrl, meta, err = _require_ready_window()
     if err:
         return err
     assert ctrl is not None and meta is not None
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
 
-    page = _open_edit_printer_page(ctrl)
+    page = _open_edit_printer_page(ctrl, catalog=catalog)
     if page is None:
         return {
             "ok": False,
@@ -1352,10 +1414,12 @@ def manage_slice_settings(
                         applied_keys.append(key)
                     continue
             elif key in SLICE_PARAM_LABEL_MAP:
-                lbl_text, kind, dec = SLICE_PARAM_LABEL_MAP[key]
+                msg_key, kind, dec = SLICE_PARAM_LABEL_MAP[key]
                 matched = False
                 for idx, node in enumerate(descendants):
-                    if node.ControlTypeName == "TextControl" and (node.Name or "").strip() == lbl_text:
+                    if node.ControlTypeName == "TextControl" and catalog.matches(
+                        (node.Name or "").strip(), msg_key, ignore_case=True, strip_colon=True
+                    ):
                         for cand in descendants[idx + 1 : idx + 6]:
                             ctype = cand.ControlTypeName
                             if kind == "combo" and ctype == "ComboBoxControl":
@@ -1379,7 +1443,7 @@ def manage_slice_settings(
     time.sleep(0.2)
     device_widget = _find_child_by_class(ctrl, SELECTORS.device_info_widget_class, max_depth=12)
     tree = serialize_uia_subtree(device_widget or page, max_depth=12, max_nodes=900)
-    parsed = parse_slice_settings_tree(tree) if tree is not None else {}
+    parsed = parse_slice_settings_tree(tree, catalog=catalog) if tree is not None else {}
 
     saved = False
     if updates and apply_changes and applied_keys:
@@ -1398,7 +1462,7 @@ def manage_slice_settings(
                 pass
 
     if return_to_prepare:
-        _switch_ribbon_tab(ctrl, SELECTORS.tab_prepare)
+        _switch_ribbon_tab(ctrl, SELECTORS.tab_prepare, catalog=catalog)
 
     return {
         "ok": True,
@@ -1419,21 +1483,23 @@ def _ensure_support_advanced_open(
     ctrl: Any,
     *,
     part_name: str = "",
+    catalog: LocaleCatalog | None = None,
 ) -> tuple[Any | None, Any | None, dict[str, Any] | None]:
     """Ensure Support Mode and ``Elegoo::DialogSupportParamInTabPrepare`` are open."""
+    cat = catalog or resolve_active_catalog(main_ctrl=ctrl)
     adv_panel = _wait_for_panel_by_class(ctrl, SELECTORS.support_advanced_class, timeout_s=0.3)
     dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
     sup_dock = _find_child_by_class(dock, SELECTORS.support_dock_class, max_depth=10) if dock.Exists(0.5, 0) else None
     if adv_panel is not None:
         return adv_panel, sup_dock, None
 
-    _switch_ribbon_tab(ctrl, SELECTORS.tab_prepare)
+    _switch_ribbon_tab(ctrl, SELECTORS.tab_prepare, catalog=cat)
     _close_all_non_blocking_panels(ctrl)
     dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
     sup_dock = _find_child_by_class(dock, SELECTORS.support_dock_class, max_depth=10)
 
     if sup_dock is None:
-        _, part_err = _select_target_part(ctrl, part_name)
+        _, part_err = _select_target_part(ctrl, part_name, catalog=cat)
         if part_err:
             return None, None, part_err
         _click_toolbar_ratio(ctrl, SELECTORS.top_toolbar_id, "support")
@@ -1447,8 +1513,8 @@ def _ensure_support_advanced_open(
     if sup_dock is None:
         return None, None, {"ok": False, "error": "Support dock (ELEGOODockSupportWidget) did not open."}
 
-    adv_btn = sup_dock.ButtonControl(searchDepth=10, Name=SELECTORS.label_advanced_mode)
-    if not adv_btn.Exists(1.0, 0):
+    adv_btn, _ = _find_button_any(sup_dock, cat.labels("label_advanced_mode"), search_depth=10)
+    if adv_btn is None:
         return None, sup_dock, {"ok": False, "error": "'Advanced Mode' button not found in Support panel."}
     adv_btn.GetInvokePattern().Invoke()
     adv_panel = _wait_for_panel_by_class(ctrl, SELECTORS.support_advanced_class, timeout_s=5.0)
@@ -1469,11 +1535,9 @@ def manage_support_settings(
 ) -> dict[str, Any]:
     """Read and tune Support Advanced Mode parameters (``DialogSupportParamInTabPrepare``).
 
-    Keys in ``updates`` can match either a top-level setting label (e.g.
-    ``"Critical Angle"``, ``"Support Spacing"``, ``"Tip Width"``, ``"Z Lift Height"``,
-    ``"Generate Internal Support for Shell"``) or a section-qualified label
-    (e.g. ``"Baseboard.Enable Baseboard"``, ``"Baseboard.Baseboard Height"``,
-    ``"Upper Contact Point.Model Penetration Depth"``, ``"Filter.Filter Short Supports"``).
+    Keys in ``updates`` can match either canonical English labels or the active UI
+    language's localized labels, optionally qualified by section name (e.g.
+    ``"Baseboard.Enable Baseboard"``, ``"Critical Angle"``, or localized equivalents).
 
     Args:
         config: Application configuration.
@@ -1492,8 +1556,11 @@ def manage_support_settings(
     if err:
         return err
     assert ctrl is not None and meta is not None
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
 
-    adv_panel, sup_dock, open_err = _ensure_support_advanced_open(ctrl, part_name=part_name)
+    adv_panel, sup_dock, open_err = _ensure_support_advanced_open(
+        ctrl, part_name=part_name, catalog=catalog
+    )
     if open_err or adv_panel is None:
         return open_err or {"ok": False, "error": "Unable to open Support Advanced Mode."}
 
@@ -1512,22 +1579,14 @@ def manage_support_settings(
 
     if updates:
         descendants = _walk_descendants(adv_panel, max_depth=22)
-        section_headers = {
-            "Base",
-            "Reinforce Lowest Point Area",
-            "Upper Contact Point",
-            "Lower Contact Point",
-            "Cluster",
-            "Build Plate Connection",
-            "Rhombus",
-            "Structure",
-            "Baseboard",
-            "Filter",
+        type_labels = {
+            lbl.lower()
+            for lbl in catalog.translate_english_label("Type", contexts=SUPPORT_PARAM_CONTEXTS)
         }
 
-        # Index every (section_lower, label_lower) -> (control, kind)
-        indexed: list[tuple[str, str, Any, str]] = []
-        current_section = ""
+        # Index every control under both canonical English and raw localized (section, label) names
+        indexed: list[tuple[set[str], set[str], Any, str]] = []
+        current_sec_names: set[str] = set()
         in_detail = False
         for i, node in enumerate(descendants):
             try:
@@ -1544,19 +1603,33 @@ def manage_support_settings(
                 try:
                     for ch in node.GetChildren():
                         ch_name = (ch.Name or "").strip()
-                        if ch_name in section_headers:
-                            current_section = ch_name
+                        canonical_sec = catalog.canonical_support_section(ch_name)
+                        if canonical_sec is not None:
+                            current_sec_names = {canonical_sec.lower(), ch_name.lower()}
                             break
                 except Exception:
                     pass
                 continue
-            if cls != "VoxLabel" or not name or name == "Type":
+            if cls != "VoxLabel" or not name or name.lower() in type_labels:
                 continue
 
-            if not in_detail and name == "Generate Internal Support for Shell":
+            if not in_detail and catalog.matches(
+                name, "support_generate_internal_shell", ignore_case=True
+            ):
                 if i > 0 and descendants[i - 1].ControlTypeName == "CheckBoxControl":
-                    indexed.append(("", name.lower(), descendants[i - 1], "checkbox"))
+                    indexed.append(
+                        (
+                            {""},
+                            {"generate internal support for shell", name.lower()},
+                            descendants[i - 1],
+                            "checkbox",
+                        )
+                    )
                 continue
+
+            canonical_lbl = catalog.to_english_label(name, contexts=SUPPORT_PARAM_CONTEXTS)
+            lbl_names = {canonical_lbl.lower(), name.lower()}
+            sec_names = set(current_sec_names) if in_detail else {""}
 
             for cand in descendants[i + 1 : i + 6]:
                 try:
@@ -1567,13 +1640,13 @@ def manage_support_settings(
                 if cand_cls == "VoxLabel":
                     break
                 if cand_type == "SpinnerControl":
-                    indexed.append((current_section.lower() if in_detail else "", name.lower(), cand, "spinner"))
+                    indexed.append((sec_names, lbl_names, cand, "spinner"))
                     break
                 if cand_type == "ComboBoxControl":
-                    indexed.append((current_section.lower() if in_detail else "", name.lower(), cand, "combo"))
+                    indexed.append((sec_names, lbl_names, cand, "combo"))
                     break
                 if cand_type == "CheckBoxControl" and cand_cls != "ElegooPushButton":
-                    indexed.append((current_section.lower() if in_detail else "", name.lower(), cand, "checkbox"))
+                    indexed.append((sec_names, lbl_names, cand, "checkbox"))
                     break
 
         for raw_key, raw_val in updates.items():
@@ -1589,8 +1662,8 @@ def manage_support_settings(
                 (
                     entry
                     for entry in indexed
-                    if (not sec_needle or entry[0] == sec_needle)
-                    and (entry[1] == lbl_needle or entry[1].startswith(lbl_needle))
+                    if (not sec_needle or sec_needle in entry[0])
+                    and any(lbl == lbl_needle or lbl.startswith(lbl_needle) for lbl in entry[1])
                 ),
                 None,
             )
@@ -1603,7 +1676,10 @@ def manage_support_settings(
             if kind == "checkbox":
                 ok = _set_checkbox(target_ctrl, bool(raw_val))
             elif kind == "combo":
-                ok = _select_combo_item(target_ctrl, str(raw_val)) is not None
+                combo_cands = catalog.translate_english_label(
+                    str(raw_val), contexts=SUPPORT_PARAM_CONTEXTS
+                )
+                ok = _select_combo_any(target_ctrl, combo_cands) is not None
             elif kind == "spinner":
                 val_num = int(raw_val) if isinstance(raw_val, int) and not isinstance(raw_val, bool) else float(raw_val)
                 ok = _set_edit_or_spinner(target_ctrl, val_num, decimals=0 if isinstance(val_num, int) else 3)
@@ -1614,12 +1690,14 @@ def manage_support_settings(
 
     time.sleep(0.2)
     tree = serialize_uia_subtree(adv_panel, max_depth=24, max_nodes=3000)
-    parsed = parse_support_advanced_tree(tree) if tree is not None else {}
+    parsed = parse_support_advanced_tree(tree, catalog=catalog) if tree is not None else {}
 
     confirmed = False
     if confirm and (updates or support_type.strip() or generate_after):
-        confirm_btn = adv_panel.ButtonControl(searchDepth=14, Name=SELECTORS.label_support_confirm)
-        if confirm_btn.Exists(0.5, 0):
+        confirm_btn, _ = _find_button_any(
+            adv_panel, catalog.labels("label_support_confirm"), search_depth=14
+        )
+        if confirm_btn is not None:
             _invoke_async(confirm_btn)
             _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=0.5, timeout_s=20.0)
             confirmed = True
@@ -1628,14 +1706,16 @@ def manage_support_settings(
 
     generated = False
     if generate_after and sup_dock is not None:
-        gen_btn = sup_dock.ButtonControl(searchDepth=10, Name=SELECTORS.label_generate_auto_support)
-        if gen_btn.Exists(0.8, 0):
+        gen_btn, _ = _find_button_any(
+            sup_dock, catalog.labels("label_generate_auto_support"), search_depth=10
+        )
+        if gen_btn is not None:
             _invoke_async(gen_btn)
             _wait_until_no_blocking_modals(ctrl, meta["pid"], min_wait_s=1.5, timeout_s=90.0)
             generated = True
 
     if exit_support_mode:
-        _exit_support_mode_if_active(ctrl)
+        _exit_support_mode_if_active(ctrl, catalog=catalog)
 
     after = read_live_plate_state(config)
     return {
@@ -1686,15 +1766,799 @@ def read_device_details() -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# 15. Top-Left Application Menu (ElegooMenu), Preferences, & Resin Calibration
+# ---------------------------------------------------------------------------
+
+PREFERENCE_GENERAL_KEYS: tuple[str, ...] = (
+    "language",
+    "region",
+    "theme",
+    "unit",
+    "auto_convert_mm_to_inches",
+    "auto_convert_mm_to_inches_max",
+    "auto_convert_inches_to_mm",
+    "auto_convert_inches_to_mm_max",
+)
+
+PREFERENCE_DISPLAY_KEYS: tuple[str, ...] = (
+    "projection_mode",
+    "build_plate_mesh_x_mm",
+    "build_plate_mesh_y_mm",
+)
+
+PREFERENCE_ADVANCED_KEYS: tuple[str, ...] = (
+    "large_model_reminder",
+    "auto_repair_models",
+    "cavity_detection",
+    "overlapping_model_detection",
+    "merge_repair_popups",
+    "backup_slice_files",
+    "save_print_history",
+)
+
+ALL_PREFERENCE_KEYS: tuple[str, ...] = (
+    *PREFERENCE_GENERAL_KEYS,
+    *PREFERENCE_DISPLAY_KEYS,
+    *PREFERENCE_ADVANCED_KEYS,
+)
+
+
+def _select_virtualized_combo_item(combo_ctrl: Any, target_name: str) -> str | None:
+    """Select an item from a Qt ``VoxComboBox`` whose popup list is virtualized (e.g. 18 languages).
+
+    Expands the popup, checks the top page (``{Home}``) and bottom page (``{End}``),
+    and clicks the matching ``ListItemControl`` so Qt fires ``activated`` reliably.
+    """
+    needle = target_name.strip().lower()
+    if not needle:
+        return None
+    try:
+        current = str(combo_ctrl.GetValuePattern().Value or "").strip()
+        if current.lower() == needle:
+            return current
+    except Exception:
+        pass
+
+    try:
+        combo_ctrl.Click(simulateMove=False)
+        time.sleep(0.3)
+    except Exception:
+        return _select_combo_item(combo_ctrl, target_name)
+
+    for nav_key in ("{Home}", "{End}"):
+        try:
+            combo_ctrl.SendKeys(nav_key)
+            time.sleep(0.2)
+        except Exception:
+            pass
+        items = [
+            c
+            for c in _walk_descendants(combo_ctrl, max_depth=4)
+            if c.ControlTypeName == "ListItemControl" and (c.Name or "").strip()
+        ]
+        exact = next((c for c in items if (c.Name or "").strip().lower() == needle), None)
+        if exact is None:
+            exact = next((c for c in items if needle in (c.Name or "").strip().lower()), None)
+        if exact is not None:
+            chosen = (exact.Name or "").strip()
+            # On the {Home} page, the last item may sit half-clipped at the bottom viewport edge;
+            # verify the combo value actually updated and fall through to {End} if not.
+            try:
+                exact.Click(simulateMove=False)
+                time.sleep(0.25)
+            except Exception:
+                try:
+                    exact.GetSelectionItemPattern().Select()
+                    time.sleep(0.25)
+                except Exception:
+                    pass
+            try:
+                now_val = str(combo_ctrl.GetValuePattern().Value or "").strip().lower()
+                if now_val == chosen.lower():
+                    return chosen
+            except Exception:
+                return chosen
+            # Re-open popup for the {End} pass so the target item scrolls cleanly into view
+            try:
+                combo_ctrl.Click(simulateMove=False)
+                time.sleep(0.3)
+            except Exception:
+                pass
+
+    try:
+        combo_ctrl.SendKeys("{Esc}")
+    except Exception:
+        pass
+    return None
+
+
+def _select_radio_ctrl(ctrl: Any) -> bool:
+    """Select a Qt ``QRadioButton`` UIA control reliably."""
+    try:
+        ctrl.GetSelectionItemPattern().Select()
+        return True
+    except Exception:
+        pass
+    try:
+        ctrl.GetInvokePattern().Invoke()
+        return True
+    except Exception:
+        pass
+    try:
+        ctrl.Click(simulateMove=False)
+        return True
+    except Exception:
+        return False
+
+
+def _find_top_level_or_child_dialog(
+    main_ctrl: Any,
+    pid: int,
+    *,
+    class_name: str,
+    automation_id: str = "",
+) -> Any | None:
+    """Locate a SatelLite modal dialog or popup menu as a child or top-level window."""
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    try:
+        for child in main_ctrl.GetChildren():
+            cls = child.ClassName or ""
+            aid = child.AutomationId or ""
+            if cls == class_name or (automation_id and aid == automation_id):
+                return child
+    except Exception:
+        pass
+
+    for hw in enumerate_satellite_hwnds():
+        if hw["pid"] != pid:
+            continue
+        try:
+            win = auto.ControlFromHandle(hw["hwnd"])
+            if win is None:
+                continue
+            cls = win.ClassName or ""
+            aid = win.AutomationId or ""
+            if cls == class_name or (automation_id and aid == automation_id):
+                return win
+        except Exception:
+            continue
+    return None
+
+
+def _open_app_menu_action(
+    main_ctrl: Any,
+    pid: int,
+    item_key: str,
+    *,
+    catalog: LocaleCatalog,
+) -> bool:
+    """Open SatelLite's top-left ``ElegooMenu`` and invoke the menu item for ``item_key``."""
+    menu = _find_top_level_or_child_dialog(
+        main_ctrl,
+        pid,
+        class_name=SELECTORS.app_menu_class,
+        automation_id=SELECTORS.app_menu_id,
+    )
+    if menu is None:
+        title_bar = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.title_bar_id)
+        if not title_bar.Exists(1.0, 0):
+            return False
+        qa_buttons = _find_all_by_class(
+            title_bar, SELECTORS.quick_access_btn_class, max_depth=8
+        )
+        visible_btns: list[tuple[int, Any]] = []
+        for btn in qa_buttons:
+            try:
+                rect = btn.BoundingRectangle
+                if rect and (rect.right - rect.left) > 4 and (rect.bottom - rect.top) > 4:
+                    visible_btns.append((int(rect.left), btn))
+            except Exception:
+                continue
+        visible_btns.sort(key=lambda item: item[0])
+        if len(visible_btns) < 2:
+            return False
+
+        # Index 1 (second left-to-right button in VoxRibbonQuickAccessBar) opens ElegooMenu
+        menu_btn = visible_btns[1][1]
+        try:
+            main_ctrl.SetActive()
+            time.sleep(0.15)
+        except Exception:
+            pass
+        try:
+            menu_btn.Click(simulateMove=False)
+        except Exception:
+            _invoke_async(menu_btn)
+
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            menu = _find_top_level_or_child_dialog(
+                main_ctrl,
+                pid,
+                class_name=SELECTORS.app_menu_class,
+                automation_id=SELECTORS.app_menu_id,
+            )
+            if menu is not None:
+                break
+            time.sleep(0.15)
+
+    if menu is None:
+        return False
+
+    candidates = [lbl.lower() for lbl in catalog.labels(item_key)]
+    try:
+        for child in menu.GetChildren():
+            if child.ControlTypeName != "MenuItemControl":
+                continue
+            name = (child.Name or "").strip().lower()
+            if name in candidates:
+                try:
+                    child.Click(simulateMove=False)
+                except Exception:
+                    _invoke_async(child)
+                return True
+    except Exception:
+        pass
+
+    try:
+        menu.SendKeys("{Esc}")
+    except Exception:
+        pass
+    return False
+
+
+def _switch_preferences_tab(
+    dlg: Any,
+    section: str,
+    *,
+    catalog: LocaleCatalog,
+) -> Any | None:
+    """Activate the General, Display, or Advanced tab inside ``ElegooOptionsDialog``."""
+    page_spec = {
+        "general": ("pref_tab_general", SELECTORS.preferences_general_page_class, 0),
+        "display": ("pref_tab_display", SELECTORS.preferences_display_page_class, 1),
+        "advanced": ("pref_tab_advanced", SELECTORS.preferences_advanced_page_class, 2),
+    }[section]
+    tab_key, page_class, fallback_idx = page_spec
+
+    existing_page = _find_child_by_class(dlg, page_class, max_depth=12)
+    if existing_page is not None:
+        return existing_page
+
+    tab_btns = [
+        c
+        for c in _find_all_by_class(dlg, SELECTORS.push_button_class, max_depth=12)
+        if (c.ControlTypeName or "") == "CheckBoxControl"
+    ]
+    target_btn: Any | None = None
+    for btn in tab_btns:
+        try:
+            for ch in btn.GetChildren():
+                if catalog.matches((ch.Name or "").strip(), tab_key, ignore_case=True):
+                    target_btn = btn
+                    break
+        except Exception:
+            continue
+        if target_btn is not None:
+            break
+    if target_btn is None and len(tab_btns) > fallback_idx:
+        target_btn = tab_btns[fallback_idx]
+
+    if target_btn is not None:
+        try:
+            if int(target_btn.GetTogglePattern().ToggleState) == 0:
+                target_btn.GetTogglePattern().Toggle()
+        except Exception:
+            try:
+                target_btn.GetInvokePattern().Invoke()
+            except Exception:
+                try:
+                    target_btn.Click(simulateMove=False)
+                except Exception:
+                    pass
+
+    deadline = time.time() + 2.5
+    while time.time() < deadline:
+        page = _find_child_by_class(dlg, page_class, max_depth=12)
+        if page is not None:
+            return page
+        time.sleep(0.15)
+    return None
+
+
+def _close_modal_dialog(dlg: Any, main_ctrl: Any, pid: int, *, dialog_class: str) -> None:
+    """Close an open Preferences or Resin Calibration dialog cleanly."""
+    try:
+        close_btn = dlg.ButtonControl(searchDepth=10, ClassName="QPushButton")
+        if close_btn.Exists(0.3, 0):
+            try:
+                close_btn.Click(simulateMove=False)
+            except Exception:
+                _invoke_async(close_btn)
+            deadline = time.time() + 2.0
+            while time.time() < deadline:
+                if _find_top_level_or_child_dialog(main_ctrl, pid, class_name=dialog_class) is None:
+                    return
+                time.sleep(0.15)
+    except Exception:
+        pass
+    try:
+        dlg.SendKeys("{Esc}")
+        time.sleep(0.25)
+    except Exception:
+        pass
+
+
+def manage_preferences(
+    config: AppConfig,
+    *,
+    section: str = "all",
+    updates: Mapping[str, Any] | None = None,
+    save: bool = True,
+    close_dialog: bool = True,
+) -> dict[str, Any]:
+    """Read and optionally update ELEGOO SatelLite Preferences (General, Display, Advanced).
+
+    Opens SatelLite's ``Preference`` dialog (``OptionsDialogBase``) from the top-left
+    application menu (or attaches if already open), reads the requested section(s),
+    applies any provided ``updates``, and clicks ``Save`` or ``Cancel`` before returning.
+
+    Args:
+        config: Application configuration.
+        section: Section to read: ``"all"``, ``"general"``, ``"display"``, or ``"advanced"``.
+        updates: Optional flat mapping of preference keys to new values (e.g.
+            ``{"theme": "Dark", "projection_mode": "Perspective", "backup_slice_files": True}``).
+        save: Click ``Save`` when ``updates`` were applied (``False`` leaves changes unsaved).
+        close_dialog: Close the Preferences dialog via ``Cancel`` when not saving.
+
+    Returns:
+        Result dictionary with ``saved``, ``applied_keys``, ``unknown_keys``,
+        ``supported_keys``, and ``preferences`` grouped by section.
+    """
+    norm_section = section.strip().lower()
+    if norm_section not in ("all", "general", "display", "advanced"):
+        return {
+            "ok": False,
+            "error": f"Invalid section '{section}'. Must be one of ('all', 'general', 'display', 'advanced').",
+        }
+
+    ctrl, meta = find_main_window()
+    if ctrl is None or meta is None:
+        return {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
+    ensure_restored(meta["hwnd"])
+    pid = meta["pid"]
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+
+    dlg = _find_top_level_or_child_dialog(
+        ctrl,
+        pid,
+        class_name=SELECTORS.preferences_dialog_class,
+        automation_id=SELECTORS.preferences_dialog_id,
+    )
+    if dlg is None:
+        dialogs = inspect_open_dialogs(ctrl, pid)
+        if dialogs:
+            return {
+                "ok": False,
+                "error": "A blocking modal dialog is currently open in ELEGOO SatelLite.",
+                "dialogs": dialogs,
+            }
+        if not _open_app_menu_action(ctrl, pid, "menu_preference", catalog=catalog):
+            return {
+                "ok": False,
+                "error": "Could not open the top-left application menu to launch Preferences.",
+            }
+        deadline = time.time() + 4.0
+        while time.time() < deadline:
+            dlg = _find_top_level_or_child_dialog(
+                ctrl,
+                pid,
+                class_name=SELECTORS.preferences_dialog_class,
+                automation_id=SELECTORS.preferences_dialog_id,
+            )
+            if dlg is not None:
+                break
+            time.sleep(0.2)
+    if dlg is None:
+        return {"ok": False, "error": "Preferences dialog (OptionsDialogBase) did not open."}
+
+    norm_updates: dict[str, Any] = {}
+    unknown_keys: list[str] = []
+    if updates:
+        valid_set = set(ALL_PREFERENCE_KEYS)
+        for raw_k, raw_v in updates.items():
+            k = raw_k.strip().lower()
+            if k in valid_set:
+                norm_updates[k] = raw_v
+            else:
+                unknown_keys.append(raw_k)
+
+    # Determine which sections to visit
+    if norm_section == "all":
+        sections_to_visit = ["general", "display", "advanced"]
+    else:
+        sections_to_visit = [norm_section]
+        if any(k in PREFERENCE_GENERAL_KEYS for k in norm_updates) and "general" not in sections_to_visit:
+            sections_to_visit.append("general")
+        if any(k in PREFERENCE_DISPLAY_KEYS for k in norm_updates) and "display" not in sections_to_visit:
+            sections_to_visit.append("display")
+        if any(k in PREFERENCE_ADVANCED_KEYS for k in norm_updates) and "advanced" not in sections_to_visit:
+            sections_to_visit.append("advanced")
+
+    applied_keys: list[str] = []
+    preferences: dict[str, dict[str, Any]] = {}
+
+    for sec in sections_to_visit:
+        page = _switch_preferences_tab(dlg, sec, catalog=catalog)
+        if page is None:
+            continue
+
+        if sec == "general" and norm_updates:
+            combos = _find_all_by_class(page, SELECTORS.combo_box_class, max_depth=10)
+            radios = _find_all_by_class(page, "QRadioButton", max_depth=10)
+            checkboxes = _find_all_by_class(page, "QCheckBox", max_depth=10)
+            spinners = _find_all_by_class(page, "VoxQuantitySpinBox", max_depth=10)
+
+            if "language" in norm_updates and len(combos) >= 1:
+                desired_lang = resolve_language_display_name(str(norm_updates["language"]))
+                chosen_lang = _select_virtualized_combo_item(combos[0], desired_lang)
+                if chosen_lang is not None:
+                    applied_keys.append("language")
+                    # SatelLite re-translates OptionsDialogBase immediately on language change!
+                    new_cat = load_catalog_for_language(chosen_lang, config.satellite_install_dir)
+                    if new_cat is not None:
+                        catalog = new_cat
+                    time.sleep(0.25)
+            if "region" in norm_updates and len(combos) >= 2:
+                if _select_combo_item(combos[1], str(norm_updates["region"])) is not None:
+                    applied_keys.append("region")
+            if "theme" in norm_updates and len(radios) >= 2:
+                t_val = str(norm_updates["theme"]).strip().lower()
+                if t_val == "dark" and _select_radio_ctrl(radios[0]):
+                    applied_keys.append("theme")
+                elif t_val == "light" and _select_radio_ctrl(radios[1]):
+                    applied_keys.append("theme")
+            if "unit" in norm_updates and len(radios) >= 4:
+                u_val = str(norm_updates["unit"]).strip().lower()
+                if u_val == "mm" and _select_radio_ctrl(radios[2]):
+                    applied_keys.append("unit")
+                elif u_val in ("inch", "inches") and _select_radio_ctrl(radios[3]):
+                    applied_keys.append("unit")
+            if "auto_convert_mm_to_inches" in norm_updates and len(checkboxes) >= 1:
+                if _set_checkbox(checkboxes[0], bool(norm_updates["auto_convert_mm_to_inches"])):
+                    applied_keys.append("auto_convert_mm_to_inches")
+            if "auto_convert_mm_to_inches_max" in norm_updates and len(spinners) >= 1:
+                if _set_edit_or_spinner(spinners[0], float(norm_updates["auto_convert_mm_to_inches_max"]), decimals=3):
+                    applied_keys.append("auto_convert_mm_to_inches_max")
+            if "auto_convert_inches_to_mm" in norm_updates and len(checkboxes) >= 2:
+                if _set_checkbox(checkboxes[1], bool(norm_updates["auto_convert_inches_to_mm"])):
+                    applied_keys.append("auto_convert_inches_to_mm")
+            if "auto_convert_inches_to_mm_max" in norm_updates and len(spinners) >= 2:
+                if _set_edit_or_spinner(spinners[1], float(norm_updates["auto_convert_inches_to_mm_max"]), decimals=3):
+                    applied_keys.append("auto_convert_inches_to_mm_max")
+
+        elif sec == "display" and norm_updates:
+            radios = _find_all_by_class(page, "QRadioButton", max_depth=10)
+            spinners = _find_all_by_class(page, "VoxQuantitySpinBox", max_depth=10)
+
+            if "projection_mode" in norm_updates and len(radios) >= 2:
+                p_val = str(norm_updates["projection_mode"]).strip().lower()
+                if p_val == "orthographic" and _select_radio_ctrl(radios[0]):
+                    applied_keys.append("projection_mode")
+                elif p_val == "perspective" and _select_radio_ctrl(radios[1]):
+                    applied_keys.append("projection_mode")
+            if "build_plate_mesh_x_mm" in norm_updates and len(spinners) >= 1:
+                if _set_edit_or_spinner(spinners[0], float(norm_updates["build_plate_mesh_x_mm"]), decimals=3):
+                    applied_keys.append("build_plate_mesh_x_mm")
+            if "build_plate_mesh_y_mm" in norm_updates and len(spinners) >= 2:
+                if _set_edit_or_spinner(spinners[1], float(norm_updates["build_plate_mesh_y_mm"]), decimals=3):
+                    applied_keys.append("build_plate_mesh_y_mm")
+
+        elif sec == "advanced" and norm_updates:
+            radios = _find_all_by_class(page, "QRadioButton", max_depth=10)
+            for pair_idx, field_name in enumerate(PREFERENCE_ADVANCED_KEYS):
+                if field_name not in norm_updates:
+                    continue
+                if len(radios) >= (pair_idx + 1) * 2:
+                    desired_on = bool(norm_updates[field_name])
+                    target_radio = radios[pair_idx * 2] if desired_on else radios[pair_idx * 2 + 1]
+                    if _select_radio_ctrl(target_radio):
+                        applied_keys.append(field_name)
+
+        time.sleep(0.15)
+        page_tree = serialize_uia_subtree(dlg, max_depth=12, max_nodes=600)
+        if page_tree is not None:
+            parsed_page = parse_preferences_page_tree(page_tree, catalog=catalog)
+            preferences[sec] = parsed_page.get("values", {})
+
+    saved = False
+    if norm_updates and save and applied_keys:
+        save_btn, _ = _find_button_any(dlg, catalog.labels("pref_btn_save"), search_depth=10)
+        if save_btn is None:
+            # Structural fallback: bottom-right ElegooPushButton inside OptionsDialogBase is Save
+            footer_btns = [
+                b
+                for b in _find_all_by_class(dlg, SELECTORS.push_button_class, max_depth=10)
+                if (b.ControlTypeName or "") == "ButtonControl"
+            ]
+            if footer_btns:
+                save_btn = footer_btns[-1]
+        if save_btn is not None:
+            try:
+                save_btn.Click(simulateMove=False)
+            except Exception:
+                _invoke_async(save_btn)
+            deadline = time.time() + 4.0
+            while time.time() < deadline:
+                if (
+                    _find_top_level_or_child_dialog(
+                        ctrl,
+                        pid,
+                        class_name=SELECTORS.preferences_dialog_class,
+                        automation_id=SELECTORS.preferences_dialog_id,
+                    )
+                    is None
+                ):
+                    break
+                time.sleep(0.15)
+            saved = True
+    elif close_dialog:
+        cancel_btn, _ = _find_button_any(dlg, catalog.labels("pref_btn_cancel"), search_depth=10)
+        if cancel_btn is not None:
+            try:
+                cancel_btn.Click(simulateMove=False)
+            except Exception:
+                _invoke_async(cancel_btn)
+            time.sleep(0.3)
+        else:
+            _close_modal_dialog(dlg, ctrl, pid, dialog_class=SELECTORS.preferences_dialog_class)
+
+    return {
+        "ok": True,
+        "saved": saved,
+        "applied_keys": applied_keys,
+        "unknown_keys": unknown_keys,
+        "supported_keys": sorted(ALL_PREFERENCE_KEYS),
+        "preferences": preferences,
+        "dialogs": inspect_open_dialogs(ctrl, pid),
+    }
+
+
+def configure_resin_calibration(
+    config: AppConfig,
+    *,
+    printer: str = "",
+    resin: str = "",
+    optimal_exposure_s: float | None = None,
+    time_step_s: float | None = None,
+    model_source: str = "",
+    default_model: str = "",
+    area_count: int | None = None,
+    slice_model: bool = False,
+    close_dialog: bool = True,
+    timeout_s: float = 180.0,
+) -> dict[str, Any]:
+    """Read, configure, and optionally slice SatelLite's multi-area Resin Calibration test.
+
+    Opens ``Resin calibration`` (``VoxStart::ResinCalibrationDialog``) from the top-left
+    application menu (or attaches if already open), reads supported printers/resins/areas,
+    updates any requested exposure/model/area fields, and optionally clicks
+    ``Slice calibration model``.
+
+    Args:
+        config: Application configuration.
+        printer: Optional printer name to select in ``Select printer``.
+        resin: Optional resin name to select in ``Select resin``.
+        optimal_exposure_s: Optional ``Optimal exposure time`` in seconds (``1.0..999.0``).
+        time_step_s: Optional ``Time step`` in seconds (``0.1..2.0``).
+        model_source: Optional model source radio: ``"default"`` or ``"object_list"``.
+        default_model: Optional default test model filename (when the dropdown is enabled).
+        area_count: Optional ``Number of areas`` dropdown value (e.g. ``4``).
+        slice_model: Click ``Slice calibration model`` and wait for slicing/Preview.
+        close_dialog: Close the dialog afterwards when ``slice_model=False``.
+        timeout_s: Maximum seconds to wait when ``slice_model=True``.
+
+    Returns:
+        Result dictionary with ``applied_fields``, ``sliced``, parsed ``calibration``
+        configuration, and post-slice ``telemetry`` / ``dialogs`` when applicable.
+    """
+    ctrl, meta = find_main_window()
+    if ctrl is None or meta is None:
+        return {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
+    ensure_restored(meta["hwnd"])
+    pid = meta["pid"]
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+
+    dlg = _find_top_level_or_child_dialog(
+        ctrl,
+        pid,
+        class_name=SELECTORS.resin_calibration_dialog_class,
+        automation_id=SELECTORS.resin_calibration_dialog_id,
+    )
+    if dlg is None:
+        dialogs = inspect_open_dialogs(ctrl, pid)
+        if dialogs:
+            return {
+                "ok": False,
+                "error": "A blocking modal dialog is currently open in ELEGOO SatelLite.",
+                "dialogs": dialogs,
+            }
+        if not _open_app_menu_action(ctrl, pid, "menu_resin_calibration", catalog=catalog):
+            return {
+                "ok": False,
+                "error": "Could not open the top-left application menu to launch Resin calibration.",
+            }
+        deadline = time.time() + 4.0
+        while time.time() < deadline:
+            dlg = _find_top_level_or_child_dialog(
+                ctrl,
+                pid,
+                class_name=SELECTORS.resin_calibration_dialog_class,
+                automation_id=SELECTORS.resin_calibration_dialog_id,
+            )
+            if dlg is not None:
+                break
+            open_modals = inspect_open_dialogs(ctrl, pid)
+            if any(d.get("kind") == "message_box" for d in open_modals):
+                return {
+                    "ok": False,
+                    "error": "A confirmation dialog appeared before Resin Calibration opened.",
+                    "dialogs": open_modals,
+                }
+            time.sleep(0.2)
+    if dlg is None:
+        return {
+            "ok": False,
+            "error": "Resin calibration dialog (VoxStart::ResinCalibrationDialog) did not open.",
+        }
+
+    applied_fields: list[str] = []
+    combos = _find_all_by_class(dlg, SELECTORS.combo_box_class, max_depth=12)
+    spinners = _find_all_by_class(dlg, "VoxQuantitySpinBox", max_depth=12)
+    radios = _find_all_by_class(dlg, "QRadioButton", max_depth=12)
+
+    if printer.strip() and len(combos) >= 1:
+        chosen = _select_combo_item(combos[0], printer)
+        if chosen is None:
+            return {
+                "ok": False,
+                "error": f"Printer '{printer}' not available in Resin Calibration.",
+                "available_printers": _get_live_combo_items(combos[0]),
+            }
+        applied_fields.append("printer")
+        time.sleep(0.25)
+
+    if resin.strip() and len(combos) >= 2:
+        chosen = _select_combo_item(combos[1], resin)
+        if chosen is None:
+            return {
+                "ok": False,
+                "error": f"Resin '{resin}' not available in Resin Calibration.",
+                "available_resins": [
+                    x
+                    for x in _get_live_combo_items(combos[1])
+                    if not catalog.matches(x, "calib_select_more", ignore_case=True)
+                ],
+            }
+        applied_fields.append("resin")
+        time.sleep(0.2)
+
+    if optimal_exposure_s is not None and len(spinners) >= 1:
+        if _set_edit_or_spinner(spinners[0], float(optimal_exposure_s), decimals=2):
+            applied_fields.append("optimal_exposure_s")
+
+    if time_step_s is not None and len(spinners) >= 2:
+        if _set_edit_or_spinner(spinners[1], float(time_step_s), decimals=2):
+            applied_fields.append("time_step_s")
+
+    if model_source.strip():
+        src_norm = model_source.strip().lower()
+        if src_norm == "default" and len(radios) >= 1:
+            if _select_radio_ctrl(radios[0]):
+                applied_fields.append("model_source")
+        elif src_norm == "object_list" and len(radios) >= 2:
+            if not radios[1].IsEnabled:
+                return {
+                    "ok": False,
+                    "error": "'Import the model from the object list' is disabled because no models are loaded on the build plate.",
+                }
+            if _select_radio_ctrl(radios[1]):
+                applied_fields.append("model_source")
+        else:
+            return {
+                "ok": False,
+                "error": f"Invalid model_source '{model_source}'. Must be 'default' or 'object_list'.",
+            }
+
+    if default_model.strip() and len(combos) >= 3 and combos[2].IsEnabled:
+        if _select_combo_item(combos[2], default_model) is not None:
+            applied_fields.append("default_model")
+
+    if area_count is not None and len(combos) >= 4:
+        chosen = _select_combo_item(combos[3], str(int(area_count)))
+        if chosen is None:
+            return {
+                "ok": False,
+                "error": f"Area count '{area_count}' not available in Resin Calibration.",
+                "available_area_counts": _get_live_combo_items(combos[3]),
+            }
+        applied_fields.append("area_count")
+
+    time.sleep(0.15)
+    tree = serialize_uia_subtree(dlg, max_depth=14, max_nodes=600)
+    parsed = parse_resin_calibration_tree(tree, catalog=catalog) if tree is not None else {}
+
+    sliced = False
+    if slice_model:
+        slice_btn, _ = _find_button_any(dlg, catalog.labels("calib_slice_btn"), search_depth=12)
+        if slice_btn is None:
+            return {
+                "ok": False,
+                "error": "'Slice calibration model' button not found in Resin Calibration dialog.",
+                "calibration": parsed,
+            }
+        _invoke_async(slice_btn)
+        deadline = time.time() + timeout_s
+        time.sleep(0.8)
+        while time.time() < deadline:
+            open_modals = inspect_open_dialogs(ctrl, pid)
+            if any(d.get("kind") == "message_box" for d in open_modals):
+                return {
+                    "ok": False,
+                    "error": "A confirmation dialog appeared while starting Resin Calibration slice.",
+                    "dialogs": open_modals,
+                    "calibration": parsed,
+                }
+            if not open_modals:
+                state_now = read_live_plate_state(config)
+                if state_now.get("active_tab") == "Preview":
+                    sliced = True
+                    return {
+                        "ok": True,
+                        "sliced": True,
+                        "applied_fields": applied_fields,
+                        "calibration": parsed,
+                        "active_tab": state_now.get("active_tab"),
+                        "telemetry": state_now.get("telemetry"),
+                        "dialogs": [],
+                    }
+            time.sleep(0.5)
+        return {
+            "ok": False,
+            "error": f"Timed out after {timeout_s}s waiting for Resin Calibration slicing to finish.",
+            "calibration": parsed,
+            "dialogs": inspect_open_dialogs(ctrl, pid),
+        }
+
+    if close_dialog:
+        _close_modal_dialog(dlg, ctrl, pid, dialog_class=SELECTORS.resin_calibration_dialog_class)
+
+    return {
+        "ok": True,
+        "sliced": sliced,
+        "applied_fields": applied_fields,
+        "calibration": parsed,
+        "dialogs": inspect_open_dialogs(ctrl, pid),
+    }
+
+
 __all__ = [
+    "ALL_PREFERENCE_KEYS",
+    "PREFERENCE_ADVANCED_KEYS",
+    "PREFERENCE_DISPLAY_KEYS",
+    "PREFERENCE_GENERAL_KEYS",
     "SLICE_PARAM_AID_MAP",
     "SLICE_PARAM_LABEL_MAP",
     "boolean_parts",
     "configure_holes_tool",
     "configure_label_tool",
+    "configure_resin_calibration",
     "cut_part",
     "duplicate_part_array",
     "hollow_part",
+    "manage_preferences",
     "manage_slice_settings",
     "manage_support_settings",
     "measure_parts",

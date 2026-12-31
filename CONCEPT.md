@@ -43,7 +43,8 @@ The implementation accounts for the following Windows UIA, Qt 5, and `UVtoolsCmd
 5. **Flat `ElegooMeshTreeView` items:** Qt's `QTreeView` UIA bridge exposes loaded parts as flat sibling `TreeItemControl` items ordered between `"Platform # 1"` and `"Outside"`, rather than nested children of `"Platform # 1"`.
 6. **Floating `QQuickWidget` toolbars open native `QtWidgets` panels:** The floating left (`prepareFuncWidget`) and top (`centreFuncWgt`) icon strips are `Base::VoxQuickWidget` (`QQuickWidget`) controls without exposed QML child nodes, but clicking their icons opens native `QtWidgets` UIA panels across the entire toolbar (`DockWidgetBottomPlane`, `DockWidgetTranslationPart`, `DockWidgetRotatePart`, `DockWidgetScalePart`, `DockWidgetMirrorPart`, `DockWidgetDuplicatePart`, `Dialog2dNest`, `DockWidgetMeasurement`, `DialogInfill`, `DockWidgetPerf`, `DialogAutoRepair`, `ELEGOO::ELEGOODockSupportWidget`, `Elegoo::DialogSupportParamInTabPrepare`, `DialogWidgetLabeling`, `DialogBoolean`, and `Freecut::DialogSectioncutEctype`).
 7. **Single-tree settings editors:** Both **Edit Printer** (`VoxStart::DeviceInfo_Central_ParamWidget`) and Support **Advanced Mode** (`Elegoo::DialogSupportParamInTabPrepare`) mount all sections and parameters in one scrollable UIA tree. This allows structured read and write access to all slice parameters and 45+ advanced support settings without scrolling.
-8. **`UVtoolsCmd` CLI quirks:** `UVtoolsCmd` `2.x` returns exit code `1` on successful commands, requires global flags (`--no-progress`) *before* the subcommand, requires `--partial-mode` on `print-properties` to avoid decoding 16K layer bitmaps into RAM, and requires `-p DetectIssues=true` when running `run <file> OperationRepairLayers` in a stateless CLI invocation.
+8. **Runtime Qt `.qm` localization across all 18 UI languages:** SatelLite ships 18 `Language_*.qm` binaries in its install root, each containing all 6,257 `(context, source) -> translation` records with 18/18 unique 3-tab `VoxRibbonBar` signatures (`CmdTabStart`, `CmdTabPrepare`, `CmdTabPreview`). `uia/qm.py` and `uia/i18n.py` parse the locally installed `.qm` packs at runtime using only Python stdlib (`struct`), fingerprint the active language automatically, resolve selectors bidirectionally, and handle European decimal commas and CJK punctuation without bundling any Elegoo translation files.
+9. **`UVtoolsCmd` CLI quirks:** `UVtoolsCmd` `2.x` returns exit code `1` on successful commands, requires global flags (`--no-progress`) *before* the subcommand, requires `--partial-mode` on `print-properties` to avoid decoding 16K layer bitmaps into RAM, and requires `-p DetectIssues=true` when running `run <file> OperationRepairLayers` in a stateless CLI invocation.
 
 ## Repository layout
 
@@ -64,6 +65,8 @@ elegoo-satellite-mcp/
 │       │   └── reader.py           # Offline VoxelDance `.data` resin/machine profile reader
 │       ├── uia/
 │       │   ├── worker.py           # Single-thread COM UIA executor and stdout guard
+│       │   ├── qm.py               # Pure-Python Qt .qm binary translation parser
+│       │   ├── i18n.py             # Runtime 18-language LocaleCatalog and ribbon fingerprinting
 │       │   ├── selectors.py        # Versioned UIA selector map (SatelLite v1.0.2.x)
 │       │   ├── window.py           # Win32 EnumWindows, UIPI check, modal guard, screenshots
 │       │   ├── state.py            # Telemetry, active tab, part tree, settings, support, and cavity parsers
@@ -76,6 +79,7 @@ elegoo-satellite-mcp/
 │   └── probe_uia.py                # Read-only UIA snapshotter with PII/path scrubbing
 └── tests/
     ├── fixtures/                   # Sanitized UIA tree and synthetic `sample_cube.stl`
+    ├── test_i18n.py                # Pure-Python .qm parser, ribbon fingerprinting, and multi-language parser tests
     ├── test_mcp_server.py          # MCP stdio JSON-RPC framing and tool schema tests
     ├── test_profile_reader.py
     ├── test_uia_parsers.py

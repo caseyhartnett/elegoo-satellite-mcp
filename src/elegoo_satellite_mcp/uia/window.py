@@ -99,6 +99,22 @@ def is_process_elevated(pid: int | None = None) -> bool | None:
 
     kernel32 = ctypes.windll.kernel32
     advapi32 = ctypes.windll.advapi32
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    advapi32.OpenProcessToken.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.GetTokenInformation.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
 
     if pid is None:
         proc_handle = kernel32.GetCurrentProcess()
@@ -127,6 +143,8 @@ def is_process_elevated(pid: int | None = None) -> bool | None:
             return bool(elevation.value) if ok else None
         finally:
             kernel32.CloseHandle(token)
+    except OSError:
+        return None
     finally:
         if close_proc:
             kernel32.CloseHandle(proc_handle)

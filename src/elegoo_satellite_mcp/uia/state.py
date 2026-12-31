@@ -10,9 +10,22 @@ from typing import Any, Final
 from elegoo_satellite_mcp.config import (
     AppConfig,
     get_pe_file_version,
+    list_language_qm_files,
     read_satellite_language_setting,
 )
-from elegoo_satellite_mcp.types import CavityCheckState, CavityEntry, PlateState, UIAControlNode
+from elegoo_satellite_mcp.types import (
+    CavityCheckState,
+    CavityEntry,
+    LanguageSetting,
+    PlateState,
+    UIAControlNode,
+)
+from elegoo_satellite_mcp.uia.i18n import (
+    ENGLISH_CATALOG,
+    SUPPORT_PARAM_CONTEXTS,
+    LocaleCatalog,
+    resolve_active_catalog,
+)
 from elegoo_satellite_mcp.uia.selectors import SATELLITE_SELECTOR_VERSION, SELECTORS
 from elegoo_satellite_mcp.uia.window import (
     check_uipi_mismatch,
@@ -23,11 +36,15 @@ from elegoo_satellite_mcp.uia.window import (
     is_process_elevated,
 )
 
-FLOAT_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(-?\d+(?:\.\d+)?)")
+FLOAT_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(-?\d+(?:[.,]\d+)*)")
 DURATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s)?",
+    r"(?:(\d+)\s*(?:h|hr|hrs|std\.?|小时|时|時間|시간|ч|uur|godz\.?))?"
+    r"\s*(?:(\d+)\s*(?:min\.?|m|分钟|分|분|мин))?"
+    r"\s*(?:(\d+)\s*(?:sec\.?|sek\.?|s|秒|초|с))?",
     re.IGNORECASE,
 )
+COLON_DURATION_RE: Final[re.Pattern[str]] = re.compile(r"(\d+):(\d{1,2})(?::(\d{1,2}))?")
+FLOAT_UNIT_RE: Final[re.Pattern[str]] = re.compile(r"(?:mm|ml|um|µm|μm|g\b|%|°|s\b)", re.IGNORECASE)
 
 
 def serialize_uia_subtree(
@@ -71,6 +88,7 @@ def serialize_uia_subtree(
 
     val: str | None = None
     toggle_state: int | None = None
+    is_selected: bool | None = None
     if ctype in ("ComboBoxControl", "SpinnerControl", "EditControl", "ListItemControl"):
         try:
             val_raw = ctrl.GetValuePattern().Value
@@ -81,6 +99,11 @@ def serialize_uia_subtree(
     if ctype in ("MenuItemControl", "CheckBoxControl"):
         try:
             toggle_state = int(ctrl.GetTogglePattern().ToggleState)
+        except Exception:
+            pass
+    if ctype == "RadioButtonControl":
+        try:
+            is_selected = bool(ctrl.GetSelectionItemPattern().IsSelected)
         except Exception:
             pass
 
@@ -98,6 +121,8 @@ def serialize_uia_subtree(
         node["value"] = val
     if toggle_state is not None:
         node["toggle_state"] = toggle_state
+    if is_selected is not None:
+        node["is_selected"] = is_selected
 
     if depth < max_depth and counter[0] < max_nodes:
         children: list[UIAControlNode] = []
@@ -119,7 +144,11 @@ def serialize_uia_subtree(
     return node
 
 
-def parse_plate_state_tree(root_tree: Mapping[str, Any]) -> PlateState:
+def parse_plate_state_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> PlateState:
     """Extract structured slicer state from a serialized UIA tree dictionary.
 
     This parser is pure and offline-testable against recorded JSON fixtures without
@@ -128,10 +157,13 @@ def parse_plate_state_tree(root_tree: Mapping[str, Any]) -> PlateState:
     Args:
         root_tree: Serialized root UIA control dictionary (as produced by
             :func:`serialize_uia_subtree` or ``scripts/probe_uia.py``).
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog` for
+            localized UI labels (defaults to English).
 
     Returns:
         Structured :class:`~elegoo_satellite_mcp.types.PlateState` snapshot.
     """
+    cat = catalog or ENGLISH_CATALOG
     flat: list[Mapping[str, Any]] = []
     _flatten(root_tree, flat)
 
@@ -142,7 +174,7 @@ def parse_plate_state_tree(root_tree: Mapping[str, Any]) -> PlateState:
             break
 
     project_name, has_unsaved = _parse_project_title(title_text)
-    active_tab = _detect_active_tab(flat)
+    active_tab = _detect_active_tab(flat, cat)
 
     state: PlateState = {
         "window_title": title_text,
@@ -177,7 +209,7 @@ def parse_plate_state_tree(root_tree: Mapping[str, Any]) -> PlateState:
     # 1. Parse Prepare tab BasicInfoDockWidget, ElegooMeshTreeView, and WidgetModelCheck
     basic_dock = _find_first(root_tree, class_name=SELECTORS.basic_info_class)
     if basic_dock is not None:
-        _parse_basic_info_dock(basic_dock, state)
+        _parse_basic_info_dock(basic_dock, state, cat)
 
     support_dock = _find_first(root_tree, class_name=SELECTORS.support_dock_class)
     if support_dock is not None:
@@ -186,11 +218,11 @@ def parse_plate_state_tree(root_tree: Mapping[str, Any]) -> PlateState:
 
     mesh_tree = _find_first(root_tree, class_name=SELECTORS.mesh_tree_class)
     if mesh_tree is not None:
-        _parse_mesh_tree(mesh_tree, state)
+        _parse_mesh_tree(mesh_tree, state, cat)
 
     model_check = _find_first(root_tree, class_name=SELECTORS.model_check_class)
     if model_check is not None:
-        state["cavity_check"] = _parse_model_check(model_check)
+        state["cavity_check"] = _parse_model_check(model_check, cat)
 
     # 2. Parse Preview tab SliceOperationDock (overrides/fills printer, resin, layers, thickness)
     slice_dock = _find_first(root_tree, automation_id=SELECTORS.slice_dock_id)
@@ -200,28 +232,36 @@ def parse_plate_state_tree(root_tree: Mapping[str, Any]) -> PlateState:
     return state
 
 
-def parse_repair_report_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
+def parse_repair_report_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
     """Parse Before/After mesh diagnostics from a serialized ``DialogAutoRepair`` tree.
 
     Args:
         root_tree: Serialized UIA tree containing ``DialogAutoRepair``.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog` for
+            localized diagnostic labels (defaults to English).
 
     Returns:
         Dictionary with ``before``, ``after``, and ``repaired_fields`` summary.
     """
+    cat = catalog or ENGLISH_CATALOG
     panel = _find_first(root_tree, class_name=SELECTORS.repair_class) or root_tree
     nodes: list[Mapping[str, Any]] = []
     _flatten(panel, nodes)
 
-    label_to_key: dict[str, str] = {
-        "vertices:": "vertices",
-        "triangles:": "triangles",
-        "mesh shells:": "mesh_shells",
-        "bad edges:": "bad_edges",
-        "holes:": "holes",
-        "incorrect normals:": "incorrect_normals",
-        "intersections:": "intersections",
+    key_to_field: dict[str, str] = {
+        "repair_vertices": "vertices",
+        "repair_triangles": "triangles",
+        "repair_mesh_shells": "mesh_shells",
+        "repair_bad_edges": "bad_edges",
+        "repair_holes": "holes",
+        "repair_incorrect_normals": "incorrect_normals",
+        "repair_intersections": "intersections",
     }
+    repair_keys = tuple(key_to_field.keys())
 
     before: dict[str, int | None] = {}
     after: dict[str, int | None] = {}
@@ -230,23 +270,26 @@ def parse_repair_report_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     while idx < len(nodes):
         node = nodes[idx]
         if node.get("control_type") == "TextControl":
-            lbl = str(node.get("name") or "").strip().lower()
-            key = label_to_key.get(lbl)
-            if key is not None:
+            lbl = str(node.get("name") or "").strip()
+            matched_k = cat.match_any_key(lbl, repair_keys, ignore_case=True, strip_colon=True)
+            if matched_k is not None:
+                field_name = key_to_field[matched_k]
                 edits: list[int | None] = []
                 scan = idx + 1
                 while scan < len(nodes) and len(edits) < 2:
                     cand = nodes[scan]
-                    if cand.get("control_type") == "TextControl" and str(cand.get("name") or "").strip().lower() in label_to_key:
-                        break
+                    if cand.get("control_type") == "TextControl":
+                        cand_lbl = str(cand.get("name") or "").strip()
+                        if cat.match_any_key(cand_lbl, repair_keys, ignore_case=True, strip_colon=True):
+                            break
                     if cand.get("control_type") == "EditControl" and cand.get("value") is not None:
-                        num = _parse_first_float(str(cand["value"]))
+                        num = _parse_first_float(str(cand["value"]), prefer_thousands_comma=True)
                         edits.append(int(num) if num is not None else None)
                     scan += 1
                 if len(edits) >= 1:
-                    before[key] = edits[0]
+                    before[field_name] = edits[0]
                 if len(edits) >= 2:
-                    after[key] = edits[1]
+                    after[field_name] = edits[1]
         idx += 1
 
     repaired_fields = [k for k in before if k in after and before[k] != after[k]]
@@ -257,29 +300,53 @@ def parse_repair_report_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_collision_check_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
+def parse_collision_check_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
     """Parse ``Elegoo::WidgetCollisionCheck`` detection mode, status, and collision rows.
 
     Args:
         root_tree: Serialized UIA tree containing ``Elegoo::WidgetCollisionCheck``.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog` for
+            localized labels (defaults to English).
 
     Returns:
         Dictionary with ``detection_type``, ``status_message``, ``collision_count``,
         and ``collisions``.
     """
+    cat = catalog or ENGLISH_CATALOG
     panel = _find_first(root_tree, class_name=SELECTORS.collision_check_class) or root_tree
     nodes: list[Mapping[str, Any]] = []
     _flatten(panel, nodes)
 
+    static_ignore_keys = (
+        "label_collision_detection",
+        "label_remove_collision",
+        "label_start_detection",
+        "label_start_check",
+    )
+
     detection_type: str | None = None
     status_message: str | None = None
+    fallback_status: str | None = None
     for n in nodes:
         if n.get("class_name") == SELECTORS.combo_box_class and n.get("value"):
-            detection_type = str(n["value"])
+            detection_type = cat.canonical_check_mode(str(n["value"]).strip())
         elif n.get("control_type") == "TextControl":
             txt = str(n.get("name") or "").strip()
-            if "collision" in txt.lower() and txt not in ("Collision \nDetection", "Remove Collision"):
+            if not txt:
+                continue
+            if cat.match_any_key(txt, static_ignore_keys, ignore_case=True):
+                continue
+            if "collision" in txt.lower():
                 status_message = txt
+            elif txt.endswith((".", "。")) and fallback_status is None:
+                fallback_status = txt
+
+    if status_message is None:
+        status_message = fallback_status
 
     collisions: list[dict[str, str]] = []
     table = _find_first(panel, control_type="TableControl")
@@ -308,16 +375,23 @@ def parse_collision_check_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_slice_settings_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
+def parse_slice_settings_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
     """Parse Printer, Resin, Slice Parameters, and Advanced settings from ``DeviceInfoWidget``.
 
     Args:
         root_tree: Serialized UIA tree containing ``VoxStart::DeviceInfo_Central_ParamWidget``.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog` for
+            localized parameter labels (defaults to English).
 
     Returns:
         Structured dictionary with ``device``, ``resin``, ``parameters``, ``advanced``,
         and available ``configurations``.
     """
+    cat = catalog or ENGLISH_CATALOG
     configurations: list[str] = []
     left_bar = _find_first(root_tree, class_name="VoxStart::DeviceInfo_LeftBarWidget")
     if left_bar is not None:
@@ -379,31 +453,33 @@ def parse_slice_settings_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     if len(cost_units) >= 2:
         resin["price_unit"] = cost_units[1]
 
-    # Sequential label -> next input control matching for unnamed controls
-    seq_map: dict[str, tuple[dict[str, Any], str, str]] = {
-        "Machine Name": (device, "machine_name", "val"),
-        "Notes": (device, "notes", "val"),
-        "Layer Height": (parameters, "layer_height_mm", "float"),
-        "Bottom Layer Count": (parameters, "bottom_layer_count", "int"),
-        "Transition Layers": (parameters, "transition_layers", "int"),
-        "Anti-Aliasing Level": (advanced, "anti_aliasing_level", "val"),
-        "Gray Level": (advanced, "gray_level", "val"),
-        "Image Blur Level": (advanced, "image_blur_level", "val"),
-        "Scale Factor X": (advanced, "scale_factor_x", "float"),
-        "Scale Factor Y": (advanced, "scale_factor_y", "float"),
-        "Scale Factor Z": (advanced, "scale_factor_z", "float"),
-        "Bottom Light PWM": (advanced, "bottom_light_pwm", "int"),
-        "Light PWM": (advanced, "light_pwm", "int"),
-        "Tolerance Compensation": (advanced, "tolerance_compensation_mm", "float"),
+    # Sequential localized label -> next input control matching for unnamed controls
+    seq_key_map: dict[str, tuple[dict[str, Any], str, str]] = {
+        "slice_machine_name": (device, "machine_name", "val"),
+        "slice_notes": (device, "notes", "val"),
+        "slice_layer_height": (parameters, "layer_height_mm", "float"),
+        "slice_bottom_layer_count": (parameters, "bottom_layer_count", "int"),
+        "slice_transition_layers": (parameters, "transition_layers", "int"),
+        "slice_anti_aliasing_level": (advanced, "anti_aliasing_level", "val"),
+        "slice_gray_level": (advanced, "gray_level", "val"),
+        "slice_image_blur_level": (advanced, "image_blur_level", "val"),
+        "slice_scale_factor_x": (advanced, "scale_factor_x", "float"),
+        "slice_scale_factor_y": (advanced, "scale_factor_y", "float"),
+        "slice_scale_factor_z": (advanced, "scale_factor_z", "float"),
+        "slice_bottom_light_pwm": (advanced, "bottom_light_pwm", "int"),
+        "slice_light_pwm": (advanced, "light_pwm", "int"),
+        "slice_tolerance_compensation": (advanced, "tolerance_compensation_mm", "float"),
     }
+    seq_keys = tuple(seq_key_map.keys())
 
     for i, n in enumerate(nodes):
         if n.get("control_type") != "TextControl":
             continue
         lbl = str(n.get("name") or "").strip()
-        if lbl not in seq_map:
+        matched_k = cat.match_any_key(lbl, seq_keys, ignore_case=True, strip_colon=True)
+        if matched_k is None:
             continue
-        bucket, key, kind = seq_map[lbl]
+        bucket, key, kind = seq_key_map[matched_k]
         if key in bucket:
             continue
         for j in range(i + 1, min(i + 6, len(nodes))):
@@ -416,7 +492,7 @@ def parse_slice_settings_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
                 elif kind == "float":
                     bucket[key] = _parse_first_float(raw_val)
                 elif kind == "int":
-                    num = _parse_first_float(raw_val)
+                    num = _parse_first_float(raw_val, prefer_thousands_comma=True)
                     bucket[key] = int(num) if num is not None else None
                 break
 
@@ -429,16 +505,26 @@ def parse_slice_settings_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_support_advanced_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
+def parse_support_advanced_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
     """Parse Support Advanced Mode parameters from ``Elegoo::DialogSupportParamInTabPrepare``.
+
+    Section headers and parameter names are normalized back to canonical English keys
+    when a non-English :class:`LocaleCatalog` is active so MCP clients receive a
+    consistent schema across all 18 UI languages.
 
     Args:
         root_tree: Serialized UIA tree containing ``Elegoo::DialogSupportParamInTabPrepare``.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog`.
 
     Returns:
         Dictionary with ``support_type``, quick ``settings``, and per-section
         ``sections`` parameter maps.
     """
+    cat = catalog or ENGLISH_CATALOG
     panel = _find_first(root_tree, class_name=SELECTORS.support_advanced_class) or root_tree
     nodes: list[Mapping[str, Any]] = []
     _flatten(panel, nodes)
@@ -447,19 +533,7 @@ def parse_support_advanced_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     settings: dict[str, Any] = {}
     sections: dict[str, dict[str, Any]] = {}
 
-    section_headers = {
-        "Base",
-        "Reinforce Lowest Point Area",
-        "Upper Contact Point",
-        "Lower Contact Point",
-        "Cluster",
-        "Build Plate Connection",
-        "Rhombus",
-        "Structure",
-        "Baseboard",
-        "Filter",
-    }
-
+    type_labels = {lbl.lower() for lbl in cat.translate_english_label("Type", contexts=SUPPORT_PARAM_CONTEXTS)}
     current_section: str | None = None
     in_detail = False
 
@@ -480,20 +554,23 @@ def parse_support_advanced_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
         if in_detail and cls == "ElegooPushButton" and ctype == "CheckBoxControl":
             for ch in n.get("children", []):
                 ch_name = str(ch.get("name") or "").strip()
-                if ch_name in section_headers:
-                    current_section = ch_name
+                canonical_sec = cat.canonical_support_section(ch_name)
+                if canonical_sec is not None:
+                    current_section = canonical_sec
                     sections.setdefault(current_section, {})
                     break
             continue
 
-        if cls != "VoxLabel" or not name or name == "Type":
+        if cls != "VoxLabel" or not name or name.lower() in type_labels:
             continue
 
         # Special case: top quick-settings checkbox precedes its VoxLabel
-        if not in_detail and name == "Generate Internal Support for Shell":
+        if not in_detail and cat.matches(name, "support_generate_internal_shell", ignore_case=True):
             if i > 0 and nodes[i - 1].get("control_type") == "CheckBoxControl":
-                settings[name] = bool(nodes[i - 1].get("toggle_state"))
+                settings["Generate Internal Support for Shell"] = bool(nodes[i - 1].get("toggle_state"))
             continue
+
+        canonical_name = cat.to_english_label(name, contexts=SUPPORT_PARAM_CONTEXTS)
 
         # Look ahead for the associated Spinner / ComboBox / CheckBox
         target_bucket = sections.setdefault(current_section or "General", {}) if in_detail else settings
@@ -505,13 +582,13 @@ def parse_support_advanced_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
                 break
             if cand_type == "SpinnerControl" and cand.get("value") is not None:
                 val = _parse_first_float(str(cand["value"]))
-                target_bucket[name] = val if val is not None else str(cand["value"]).strip()
+                target_bucket[canonical_name] = val if val is not None else str(cand["value"]).strip()
                 break
             if cand_type == "ComboBoxControl" and cand.get("value") is not None:
-                target_bucket[name] = str(cand["value"]).strip()
+                target_bucket[canonical_name] = str(cand["value"]).strip()
                 break
             if cand_type == "CheckBoxControl" and cand_cls != "ElegooPushButton":
-                target_bucket[name] = bool(cand.get("toggle_state"))
+                target_bucket[canonical_name] = bool(cand.get("toggle_state"))
                 break
 
     return {
@@ -563,15 +640,21 @@ def parse_device_detail_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def parse_measure_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
+def parse_measure_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
     """Parse measurement readings from a serialized ``DockWidgetMeasurement`` tree.
 
     Args:
         root_tree: Serialized UIA tree containing ``DockWidgetMeasurement``.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog`.
 
     Returns:
         Dictionary with ``measure_type``, ``length``, ``deltas``, ``p1``, and ``p2``.
     """
+    cat = catalog or ENGLISH_CATALOG
     panel = _find_first(root_tree, class_name=SELECTORS.measure_class) or root_tree
     nodes: list[Mapping[str, Any]] = []
     _flatten(panel, nodes)
@@ -585,10 +668,10 @@ def parse_measure_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     for i, n in enumerate(nodes):
         ctype = n.get("control_type")
         if ctype == "ComboBoxControl" and n.get("value"):
-            measure_type = str(n["value"]).strip()
+            measure_type = cat.canonical_measure_type(str(n["value"]).strip())
         elif ctype == "TextControl":
             txt = str(n.get("name") or "").strip()
-            if txt == "Length:" and i + 1 < len(nodes):
+            if cat.matches(txt, "measure_length", ignore_case=True, strip_colon=True) and i + 1 < len(nodes):
                 length = str(nodes[i + 1].get("name") or "").strip()
             elif txt.startswith("DX:"):
                 deltas = txt
@@ -606,6 +689,293 @@ def parse_measure_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _combo_list_items(combo_node: Mapping[str, Any], *, current_value: str | None = None) -> list[str]:
+    """Extract non-empty ``ListItemControl`` names from a serialized combo box subtree."""
+    nodes: list[Mapping[str, Any]] = []
+    _flatten(combo_node, nodes)
+    items: list[str] = []
+    if current_value and current_value.strip():
+        items.append(current_value.strip())
+    for n in nodes:
+        if n.get("control_type") == "ListItemControl":
+            nm = str(n.get("name") or "").strip()
+            if nm and nm not in items:
+                items.append(nm)
+    return items
+
+
+def parse_preferences_page_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
+    """Parse the active page of SatelLite's ``ElegooOptionsDialog`` (Preferences).
+
+    Handles all three pages mounted inside the dialog's ``QStackedWidget``:
+    ``General`` (``OptionsPageGeneralBase``), ``Display`` (``OptionsDisplayPageBase``),
+    and ``Advanced`` (``OptionsDialogPage``).
+
+    Args:
+        root_tree: Serialized UIA tree containing ``OptionsDialogBase`` or one of its pages.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog`.
+
+    Returns:
+        Dictionary with ``section`` (``"general"``, ``"display"``, ``"advanced"``, or
+        ``"unknown"``) and ``values`` for the active page.
+    """
+    cat = catalog or ENGLISH_CATALOG
+    dialog = _find_first(root_tree, class_name=SELECTORS.preferences_dialog_class) or root_tree
+
+    general_page = _find_first(dialog, class_name=SELECTORS.preferences_general_page_class)
+    if general_page is not None:
+        nodes: list[Mapping[str, Any]] = []
+        _flatten(general_page, nodes)
+        combos = [n for n in nodes if n.get("class_name") == SELECTORS.combo_box_class]
+        radios = [n for n in nodes if n.get("control_type") == "RadioButtonControl"]
+        checkboxes = [
+            n
+            for n in nodes
+            if n.get("control_type") == "CheckBoxControl" and n.get("class_name") == "QCheckBox"
+        ]
+        spinners = [n for n in nodes if n.get("class_name") == "VoxQuantitySpinBox"]
+
+        language = str(combos[0].get("value") or "").strip() if len(combos) >= 1 else None
+        region = str(combos[1].get("value") or "").strip() if len(combos) >= 2 else None
+
+        theme: str | None = None
+        unit: str | None = None
+        for idx, r in enumerate(radios):
+            if not r.get("is_selected"):
+                continue
+            r_name = str(r.get("name") or "").strip()
+            if cat.matches(r_name, "pref_theme_dark", ignore_case=True):
+                theme = "Dark"
+            elif cat.matches(r_name, "pref_theme_light", ignore_case=True):
+                theme = "Light"
+            elif cat.matches(r_name, "pref_unit_mm", ignore_case=True):
+                unit = "mm"
+            elif cat.matches(r_name, "pref_unit_inches", ignore_case=True):
+                unit = "inches"
+            elif idx == 0:
+                theme = "Dark"
+            elif idx == 1:
+                theme = "Light"
+            elif idx == 2:
+                unit = "mm"
+            elif idx == 3:
+                unit = "inches"
+
+        values: dict[str, Any] = {
+            "language": language,
+            "available_languages": _combo_list_items(combos[0], current_value=language)
+            if len(combos) >= 1
+            else [],
+            "region": region,
+            "available_regions": _combo_list_items(combos[1], current_value=region)
+            if len(combos) >= 2
+            else [],
+            "theme": theme,
+            "unit": unit,
+            "auto_convert_mm_to_inches": bool(checkboxes[0].get("toggle_state"))
+            if len(checkboxes) >= 1
+            else None,
+            "auto_convert_mm_to_inches_max": _parse_first_float(str(spinners[0].get("value") or ""))
+            if len(spinners) >= 1
+            else None,
+            "auto_convert_inches_to_mm": bool(checkboxes[1].get("toggle_state"))
+            if len(checkboxes) >= 2
+            else None,
+            "auto_convert_inches_to_mm_max": _parse_first_float(str(spinners[1].get("value") or ""))
+            if len(spinners) >= 2
+            else None,
+        }
+        return {"section": "general", "values": values}
+
+    display_page = _find_first(dialog, class_name=SELECTORS.preferences_display_page_class)
+    if display_page is not None:
+        nodes = []
+        _flatten(display_page, nodes)
+        radios = [n for n in nodes if n.get("control_type") == "RadioButtonControl"]
+        spinners = [n for n in nodes if n.get("class_name") == "VoxQuantitySpinBox"]
+
+        projection_mode: str | None = None
+        for idx, r in enumerate(radios):
+            if not r.get("is_selected"):
+                continue
+            r_name = str(r.get("name") or "").strip()
+            if cat.matches(r_name, "pref_proj_orthographic", ignore_case=True):
+                projection_mode = "Orthographic"
+            elif cat.matches(r_name, "pref_proj_perspective", ignore_case=True):
+                projection_mode = "Perspective"
+            elif idx == 0:
+                projection_mode = "Orthographic"
+            elif idx == 1:
+                projection_mode = "Perspective"
+
+        return {
+            "section": "display",
+            "values": {
+                "projection_mode": projection_mode,
+                "build_plate_mesh_x_mm": _parse_first_float(str(spinners[0].get("value") or ""))
+                if len(spinners) >= 1
+                else None,
+                "build_plate_mesh_y_mm": _parse_first_float(str(spinners[1].get("value") or ""))
+                if len(spinners) >= 2
+                else None,
+            },
+        }
+
+    advanced_page = _find_first(dialog, class_name=SELECTORS.preferences_advanced_page_class)
+    if advanced_page is not None:
+        nodes = []
+        _flatten(advanced_page, nodes)
+        adv_key_specs: tuple[tuple[str, str], ...] = (
+            ("pref_adv_large_model_reminder", "large_model_reminder"),
+            ("pref_adv_auto_repair_models", "auto_repair_models"),
+            ("pref_adv_cavity_detection", "cavity_detection"),
+            ("pref_adv_overlapping_model_detection", "overlapping_model_detection"),
+            ("pref_adv_merge_repair_popups", "merge_repair_popups"),
+            ("pref_adv_backup_slice_files", "backup_slice_files"),
+            ("pref_adv_save_print_history", "save_print_history"),
+        )
+        adv_msg_keys = tuple(k for k, _ in adv_key_specs)
+        adv_msg_to_field = dict(adv_key_specs)
+        adv_values: dict[str, bool | None] = {}
+
+        for idx, n in enumerate(nodes):
+            if n.get("control_type") != "TextControl":
+                continue
+            lbl = str(n.get("name") or "").strip()
+            matched_k = cat.match_any_key(lbl, adv_msg_keys, ignore_case=True)
+            if matched_k is None:
+                continue
+            field_name = adv_msg_to_field[matched_k]
+            pair: list[Mapping[str, Any]] = []
+            for cand in nodes[idx + 1 : idx + 6]:
+                if cand.get("control_type") == "TextControl":
+                    break
+                if cand.get("control_type") == "RadioButtonControl":
+                    pair.append(cand)
+                    if len(pair) == 2:
+                        break
+            if len(pair) >= 2:
+                adv_values[field_name] = bool(pair[0].get("is_selected"))
+
+        # Positional fallback for any keys not matched by label
+        all_radios = [n for n in nodes if n.get("control_type") == "RadioButtonControl"]
+        for pair_idx, (_, field_name) in enumerate(adv_key_specs):
+            if field_name not in adv_values and len(all_radios) >= (pair_idx + 1) * 2:
+                adv_values[field_name] = bool(all_radios[pair_idx * 2].get("is_selected"))
+
+        return {"section": "advanced", "values": adv_values}
+
+    return {"section": "unknown", "values": {}}
+
+
+def parse_resin_calibration_tree(
+    root_tree: Mapping[str, Any],
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> dict[str, Any]:
+    """Parse printer, resin, exposure, model, and area fields from ``ResinCalibrationDialog``.
+
+    Args:
+        root_tree: Serialized UIA tree containing ``VoxStart::ResinCalibrationDialog``.
+        catalog: Optional :class:`~elegoo_satellite_mcp.uia.i18n.LocaleCatalog`.
+
+    Returns:
+        Structured dictionary describing the current Resin Calibration configuration
+        and supported printer/resin/area options.
+    """
+    cat = catalog or ENGLISH_CATALOG
+    dialog = _find_first(root_tree, class_name=SELECTORS.resin_calibration_dialog_class) or root_tree
+    nodes: list[Mapping[str, Any]] = []
+    _flatten(dialog, nodes)
+
+    combos = [n for n in nodes if n.get("class_name") == SELECTORS.combo_box_class]
+    spinners = [n for n in nodes if n.get("class_name") == "VoxQuantitySpinBox"]
+    radios = [n for n in nodes if n.get("control_type") == "RadioButtonControl"]
+
+    printer = str(combos[0].get("value") or "").strip() if len(combos) >= 1 else None
+    available_printers = _combo_list_items(combos[0]) if len(combos) >= 1 else []
+
+    resin = str(combos[1].get("value") or "").strip() if len(combos) >= 2 else None
+    raw_resins = _combo_list_items(combos[1]) if len(combos) >= 2 else []
+    available_resins = [
+        item for item in raw_resins if not cat.matches(item, "calib_select_more", ignore_case=True)
+    ]
+
+    default_model = str(combos[2].get("value") or "").strip() if len(combos) >= 3 else None
+    available_default_models = _combo_list_items(combos[2]) if len(combos) >= 3 else []
+    default_model_enabled = bool(combos[2].get("is_enabled", False)) if len(combos) >= 3 else False
+
+    area_raw = str(combos[3].get("value") or "").strip() if len(combos) >= 4 else ""
+    area_num = _parse_first_float(area_raw)
+    area_count = int(area_num) if area_num is not None else None
+    raw_areas = _combo_list_items(combos[3]) if len(combos) >= 4 else []
+    available_area_counts: list[int] = []
+    for item in raw_areas:
+        num = _parse_first_float(item)
+        if num is not None:
+            available_area_counts.append(int(num))
+
+    optimal_exposure_s = (
+        _parse_first_float(str(spinners[0].get("value") or "")) if len(spinners) >= 1 else None
+    )
+    time_step_s = (
+        _parse_first_float(str(spinners[1].get("value") or "")) if len(spinners) >= 2 else None
+    )
+
+    model_source: str | None = None
+    object_list_enabled = False
+    if len(radios) >= 1 and radios[0].get("is_selected"):
+        model_source = "default"
+    if len(radios) >= 2:
+        object_list_enabled = bool(radios[1].get("is_enabled", False))
+        if radios[1].get("is_selected"):
+            model_source = "object_list"
+
+    return {
+        "printer": printer,
+        "available_printers": available_printers,
+        "resin": resin,
+        "available_resins": available_resins,
+        "optimal_exposure_s": optimal_exposure_s,
+        "time_step_s": time_step_s,
+        "model_source": model_source,
+        "default_model": default_model,
+        "default_model_enabled": default_model_enabled,
+        "available_default_models": available_default_models,
+        "object_list_enabled": object_list_enabled,
+        "area_count": area_count,
+        "available_area_counts": available_area_counts,
+    }
+
+
+def _build_language_report(
+    config: AppConfig,
+    *,
+    catalog: LocaleCatalog | None = None,
+) -> LanguageSetting:
+    """Combine ``local.ini``, installed ``.qm`` count, and live catalog detection metadata."""
+    ini_info = read_satellite_language_setting(config.satellite_appdata_dir)
+    qm_count = len(list_language_qm_files(config.satellite_install_dir))
+
+    report: LanguageSetting = dict(ini_info)  # type: ignore[assignment]
+    report["available_qm_packs"] = qm_count
+    if catalog is not None:
+        report["detected"] = True
+        report["language"] = catalog.language
+        report["is_english"] = catalog.is_english
+        report["qm_file"] = str(catalog.qm_path) if catalog.qm_path else None
+        report["catalog_loaded"] = catalog.catalog_loaded
+        report["detection_source"] = catalog.detection_source
+    else:
+        report["qm_file"] = None
+        report["catalog_loaded"] = bool(ini_info.get("is_english", True)) or qm_count > 0
+    return report
+
+
 def read_live_status(config: AppConfig) -> dict[str, Any]:
     """Read SatelLite running status, active tab, open modals, and UIPI/language health.
 
@@ -618,10 +988,10 @@ def read_live_status(config: AppConfig) -> dict[str, Any]:
     """
     t0 = time.perf_counter()
     ctrl, meta = find_main_window()
-    lang_info = read_satellite_language_setting(config.satellite_appdata_dir)
     sat_version = get_pe_file_version(config.satellite_exe)
 
     if ctrl is None or meta is None:
+        lang_info = _build_language_report(config)
         return {
             "running": False,
             "installed": config.satellite_exe is not None,
@@ -631,20 +1001,24 @@ def read_live_status(config: AppConfig) -> dict[str, Any]:
             "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
 
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+    lang_info = _build_language_report(config, catalog=catalog)
     dialogs = inspect_open_dialogs(ctrl, meta["pid"])
     uipi_warning = check_uipi_mismatch(meta["pid"])
 
     # Fast shallow snapshot (depth 7) to determine active tab and project title
     shallow = serialize_uia_subtree(ctrl, max_depth=7, max_nodes=300)
-    parsed: PlateState | dict[str, Any] = parse_plate_state_tree(shallow) if shallow else {}
+    parsed: PlateState | dict[str, Any] = (
+        parse_plate_state_tree(shallow, catalog=catalog) if shallow else {}
+    )
 
     warnings: list[str] = []
     if uipi_warning:
         warnings.append(uipi_warning)
-    if lang_info.get("detected") and not lang_info.get("is_english", True):
+    if not catalog.is_english and not catalog.catalog_loaded:
         warnings.append(
-            f"SatelLite UI language appears to be '{lang_info.get('language')}'. "
-            "English UI is recommended for v0.1 selector compatibility."
+            f"SatelLite UI language is '{catalog.language}', but no matching Language_*.qm "
+            "translation pack could be loaded. Set SATELLITE_LANGUAGE_QM or switch UI language."
         )
     for dlg in dialogs:
         if dlg.get("kind") == "error_report":
@@ -676,19 +1050,19 @@ def read_live_plate_state(config: AppConfig) -> dict[str, Any]:
     ``All Information`` telemetry section on the ``Prepare`` tab when collapsed.
 
     Args:
-        config: Application configuration (reserved for future state hooks).
+        config: Application configuration used for ``.qm`` catalog discovery.
 
     Returns:
         Dictionary merging ``ok``, ``running``, ``pid``, ``dialogs``, ``elapsed_ms``,
         and all :class:`~elegoo_satellite_mcp.types.PlateState` fields.
     """
-    _ = config
     t0 = time.perf_counter()
     ctrl, meta = find_main_window()
     if ctrl is None or meta is None:
         return {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
 
     ensure_restored(meta["hwnd"])
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
     dialogs = inspect_open_dialogs(ctrl, meta["pid"])
 
     # If the All Information section on Prepare tab is collapsed (Volume label missing), expand it
@@ -696,21 +1070,22 @@ def read_live_plate_state(config: AppConfig) -> dict[str, Any]:
     if tree is None:
         return {"ok": False, "running": True, "error": "Failed to read SatelLite UIA tree."}
 
-    parsed = parse_plate_state_tree(tree)
+    parsed = parse_plate_state_tree(tree, catalog=catalog)
     if (
         parsed["active_tab"] == SELECTORS.tab_prepare
         and parsed["telemetry"]["volume_ml"] is None
         and not dialogs
     ):
-        if _try_expand_all_information(ctrl):
+        if _try_expand_all_information(ctrl, catalog):
             tree = serialize_uia_subtree(ctrl, max_depth=24, max_nodes=2500)
             if tree is not None:
-                parsed = parse_plate_state_tree(tree)
+                parsed = parse_plate_state_tree(tree, catalog=catalog)
 
     return {
         "ok": True,
         "running": True,
         "pid": meta["pid"],
+        "language": catalog.language,
         "dialogs": dialogs,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
         **parsed,
@@ -790,7 +1165,6 @@ def collect_doctor_report(config: AppConfig, uvtools_version: str | None = None)
         discovered ``environment`` paths, ``live_satellite`` status, and ``issues``.
     """
     desktop_ok = is_interactive_desktop_accessible()
-    lang_info = read_satellite_language_setting(config.satellite_appdata_dir)
     sat_version = get_pe_file_version(config.satellite_exe)
     mcp_elevated = is_process_elevated(None)
 
@@ -798,11 +1172,14 @@ def collect_doctor_report(config: AppConfig, uvtools_version: str | None = None)
     if desktop_ok:
         status = read_live_status(config)
 
+    lang_info: LanguageSetting = status.get("language") or _build_language_report(config)
+    lang_supported = bool(lang_info.get("is_english", True) or lang_info.get("catalog_loaded", False))
+
     checks = {
         "windows_interactive_desktop": desktop_ok,
         "satellite_executable_found": config.satellite_exe is not None,
         "satellite_appdata_found": config.satellite_appdata_dir is not None,
-        "satellite_english_ui": bool(lang_info.get("is_english", True)),
+        "satellite_language_supported": lang_supported,
         "uvtools_executable_found": config.uvtools_cmd is not None,
         "no_uipi_privilege_mismatch": not any("Administrator" in w for w in status.get("warnings", [])),
     }
@@ -817,9 +1194,10 @@ def collect_doctor_report(config: AppConfig, uvtools_version: str | None = None)
         issues.append(
             "ELEGOO SatelLite.exe was not found in standard paths. Install ELEGOO SatelLite or set SATELLITE_EXE."
         )
-    if not checks["satellite_english_ui"]:
+    if not lang_supported:
         issues.append(
-            f"SatelLite UI language is set to '{lang_info.get('language')}'. Switch SatelLite to English for v0.1 UIA selectors."
+            f"SatelLite UI language is '{lang_info.get('language')}', and no matching Language_*.qm "
+            "translation pack was found in the install directory."
         )
     issues.extend(status.get("warnings", []))
 
@@ -836,6 +1214,7 @@ def collect_doctor_report(config: AppConfig, uvtools_version: str | None = None)
             "satellite_appdata_dir": (
                 str(config.satellite_appdata_dir) if config.satellite_appdata_dir else None
             ),
+            "language": lang_info,
             "uvtools_cmd": str(config.uvtools_cmd) if config.uvtools_cmd else None,
             "uvtools_version": uvtools_version,
             "mcp_process_elevated": mcp_elevated,
@@ -851,25 +1230,31 @@ def collect_doctor_report(config: AppConfig, uvtools_version: str | None = None)
     }
 
 
-def _try_expand_all_information(main_ctrl: Any) -> bool:
+def _try_expand_all_information(main_ctrl: Any, catalog: LocaleCatalog | None = None) -> bool:
     """Click the ``All Information`` toggle inside ``PartListDock`` if collapsed."""
+    cat = catalog or ENGLISH_CATALOG
     try:
         dock = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
         if not dock.Exists(0.5, 0):
             return False
-        lbl = dock.TextControl(searchDepth=16, Name=SELECTORS.label_all_info)
-        if lbl.Exists(0.5, 0):
-            btn = lbl.GetParentControl()
-            if btn is not None:
-                btn.GetInvokePattern().Invoke()
-                time.sleep(0.25)
-                return True
+        for candidate in cat.labels("label_all_info"):
+            lbl = dock.TextControl(searchDepth=16, Name=candidate)
+            if lbl.Exists(0.25, 0):
+                btn = lbl.GetParentControl()
+                if btn is not None:
+                    btn.GetInvokePattern().Invoke()
+                    time.sleep(0.25)
+                    return True
     except Exception:
         pass
     return False
 
 
-def _parse_basic_info_dock(dock: Mapping[str, Any], state: PlateState) -> None:
+def _parse_basic_info_dock(
+    dock: Mapping[str, Any],
+    state: PlateState,
+    catalog: LocaleCatalog,
+) -> None:
     """Populate printer, resin, build plate dimensions, and telemetry from ``BasicInfoDockWidget``."""
     nodes: list[Mapping[str, Any]] = []
     _flatten(dock, nodes)
@@ -899,35 +1284,35 @@ def _parse_basic_info_dock(dock: Mapping[str, Any], state: PlateState) -> None:
     while idx < len(text_labels) - 1:
         cur = text_labels[idx]
         nxt = text_labels[idx + 1]
-        if cur in ("X", "Y", "Z") and "mm" in nxt:
+        if cur in ("X", "Y", "Z") and "mm" in nxt.lower():
             num = _parse_first_float(nxt)
             if num is not None:
                 plate_xyz[cur.lower()] = num
             idx += 2
             continue
-        if cur == SELECTORS.label_volume:
+        if catalog.matches(cur, "label_volume", strip_colon=True):
             state["telemetry"]["volume_ml"] = _parse_first_float(nxt)
             idx += 2
             continue
-        if cur == SELECTORS.label_weight:
+        if catalog.matches(cur, "label_weight", strip_colon=True):
             state["telemetry"]["weight_g"] = _parse_first_float(nxt)
             idx += 2
             continue
-        if cur == SELECTORS.label_layers:
-            val_f = _parse_first_float(nxt)
+        if catalog.matches(cur, "label_layers", strip_colon=True):
+            val_f = _parse_first_float(nxt, prefer_thousands_comma=True)
             state["telemetry"]["layers"] = int(val_f) if val_f is not None else None
             idx += 2
             continue
-        if cur == SELECTORS.label_layer_thickness:
+        if catalog.matches(cur, "label_layer_thickness", strip_colon=True):
             state["telemetry"]["layer_thickness_um"] = _parse_first_float(nxt)
             idx += 2
             continue
-        if cur == SELECTORS.label_print_time:
+        if catalog.matches(cur, "label_print_time", strip_colon=True):
             state["telemetry"]["print_time"] = nxt
             state["telemetry"]["print_time_s"] = parse_duration_seconds(nxt)
             idx += 2
             continue
-        if cur == SELECTORS.label_price:
+        if catalog.matches(cur, "label_price", strip_colon=True):
             state["telemetry"]["price"] = nxt
             idx += 2
             continue
@@ -937,7 +1322,23 @@ def _parse_basic_info_dock(dock: Mapping[str, Any], state: PlateState) -> None:
         state["build_plate_mm"] = plate_xyz
 
 
-def _parse_mesh_tree(mesh_tree: Mapping[str, Any], state: PlateState) -> None:
+def _is_platform_tree_header(name: str, catalog: LocaleCatalog) -> bool:
+    """Return ``True`` when a ``ElegooMeshTreeView`` item is a build-plate header (e.g. ``Platform # 1``)."""
+    clean = name.strip()
+    if clean.startswith(SELECTORS.tree_platform_prefix):
+        return True
+    if "#" in clean:
+        for prefix in catalog.labels("tree_platform"):
+            if clean.startswith(prefix):
+                return True
+    return False
+
+
+def _parse_mesh_tree(
+    mesh_tree: Mapping[str, Any],
+    state: PlateState,
+    catalog: LocaleCatalog,
+) -> None:
     """Group flat sibling ``TreeItemControl`` entries into ``on_platform`` vs ``outside_platform``."""
     on_platform: list[str] = []
     outside_platform: list[str] = []
@@ -949,10 +1350,10 @@ def _parse_mesh_tree(mesh_tree: Mapping[str, Any], state: PlateState) -> None:
         name = str(child.get("name") or "").strip()
         if not name:
             continue
-        if name.startswith(SELECTORS.tree_platform_prefix):
+        if _is_platform_tree_header(name, catalog):
             section = "on_platform"
             continue
-        if name == SELECTORS.tree_outside_label:
+        if catalog.matches(name, "tree_outside"):
             section = "outside"
             continue
         if section == "on_platform":
@@ -969,7 +1370,10 @@ def _parse_mesh_tree(mesh_tree: Mapping[str, Any], state: PlateState) -> None:
     }
 
 
-def _parse_model_check(model_check: Mapping[str, Any]) -> CavityCheckState:
+def _parse_model_check(
+    model_check: Mapping[str, Any],
+    catalog: LocaleCatalog,
+) -> CavityCheckState:
     """Parse ``WidgetModelCheck`` configuration and the 4-column cavity results table."""
     nodes: list[Mapping[str, Any]] = []
     _flatten(model_check, nodes)
@@ -978,11 +1382,11 @@ def _parse_model_check(model_check: Mapping[str, Any]) -> CavityCheckState:
     check_type: str | None = None
     for n in nodes:
         if n.get("control_type") == "SpinnerControl" and n.get("value") is not None:
-            val_f = _parse_first_float(str(n["value"]))
+            val_f = _parse_first_float(str(n["value"]), prefer_thousands_comma=True)
             if val_f is not None:
                 max_cavities = int(val_f)
         elif n.get("class_name") == SELECTORS.combo_box_class and n.get("value"):
-            check_type = str(n["value"])
+            check_type = catalog.canonical_check_mode(str(n["value"]).strip())
 
     cavities: list[CavityEntry] = []
     table = _find_first(model_check, control_type="TableControl")
@@ -1058,8 +1462,12 @@ def _extract_combo_items(combo_node: Mapping[str, Any]) -> list[str]:
     return items
 
 
-def _detect_active_tab(flat: Sequence[Mapping[str, Any]]) -> str:
+def _detect_active_tab(
+    flat: Sequence[Mapping[str, Any]],
+    catalog: LocaleCatalog | None = None,
+) -> str:
     """Infer the active SatelLite ribbon tab from visible docks or toggled ribbon items."""
+    cat = catalog or ENGLISH_CATALOG
     aids = {str(n.get("automation_id") or "") for n in flat}
     if any(aid == SELECTORS.slice_dock_id for aid in aids):
         return SELECTORS.tab_preview
@@ -1069,13 +1477,21 @@ def _detect_active_tab(flat: Sequence[Mapping[str, Any]]) -> str:
         return SELECTORS.tab_start
     if any(aid == SELECTORS.part_list_dock_id for aid in aids):
         return SELECTORS.tab_prepare
-    for n in flat:
-        if (
-            n.get("control_type") == "MenuItemControl"
-            and n.get("name") in SELECTORS.ribbon_tabs
-            and n.get("toggle_state") == 1
-        ):
-            return str(n["name"])
+
+    # Language-independent fallback: match toggled ribbon MenuItemControl by catalog or position
+    ribbon_items = [
+        n
+        for n in flat
+        if n.get("control_type") == "MenuItemControl" and (n.get("class_name") or "QAction") == "QAction"
+    ]
+    for idx, n in enumerate(ribbon_items):
+        if n.get("toggle_state") != 1:
+            continue
+        canonical = cat.canonical_tab_name(str(n.get("name") or ""))
+        if canonical is not None:
+            return canonical
+        if idx < len(SELECTORS.ribbon_tabs):
+            return SELECTORS.ribbon_tabs[idx]
     return "unknown"
 
 
@@ -1088,19 +1504,45 @@ def _parse_project_title(title: str) -> tuple[str | None, bool]:
     return m.group(2).strip(), (m.group(1) == "*")
 
 
-def _parse_first_float(text: str) -> float | None:
-    """Extract the first decimal or integer number from a display string."""
-    m = FLOAT_NUM_RE.search(text.replace(",", ""))
+def _parse_first_float(text: str, *, prefer_thousands_comma: bool = False) -> float | None:
+    """Extract the first decimal or integer number, supporting both ``.`` and European ``,`` decimals."""
+    m = FLOAT_NUM_RE.search(text)
     if not m:
         return None
+    raw = m.group(1)
+    has_dot = "." in raw
+    has_comma = "," in raw
+    if has_dot and has_comma:
+        # Whichever separator appears last is the decimal separator
+        if raw.rfind(",") > raw.rfind("."):
+            normalized = raw.replace(".", "").replace(",", ".")
+        else:
+            normalized = raw.replace(",", "")
+    elif has_comma:
+        if raw.count(",") > 1:
+            normalized = raw.replace(",", "")
+        else:
+            left, right = raw.split(",", 1)
+            has_float_unit = bool(FLOAT_UNIT_RE.search(text))
+            if (
+                prefer_thousands_comma
+                and not has_float_unit
+                and len(right) == 3
+                and left.lstrip("-") != "0"
+            ):
+                normalized = raw.replace(",", "")
+            else:
+                normalized = raw.replace(",", ".")
+    else:
+        normalized = raw
     try:
-        return float(m.group(1))
+        return float(normalized)
     except ValueError:
         return None
 
 
 def parse_duration_seconds(text: str) -> int | None:
-    """Parse a SatelLite duration string (e.g., ``'1h42m15s'`` or ``'0h29min42s'``) into seconds.
+    """Parse a SatelLite duration string (e.g., ``'1h42m15s'``, ``'0h29min42s'``, ``'1小时42分15秒'``) into seconds.
 
     Args:
         text: Human-readable print duration label from SatelLite.
@@ -1108,13 +1550,22 @@ def parse_duration_seconds(text: str) -> int | None:
     Returns:
         Total duration in whole seconds, or ``None`` if ``text`` does not match.
     """
-    m = DURATION_RE.fullmatch(text.strip())
-    if not m or not any(m.groups()):
+    stripped = text.strip()
+    if not stripped:
         return None
-    hours = int(m.group(1) or 0)
-    mins = int(m.group(2) or 0)
-    secs = int(m.group(3) or 0)
-    return hours * 3600 + mins * 60 + secs
+    m = DURATION_RE.fullmatch(stripped)
+    if m and any(m.groups()):
+        hours = int(m.group(1) or 0)
+        mins = int(m.group(2) or 0)
+        secs = int(m.group(3) or 0)
+        return hours * 3600 + mins * 60 + secs
+
+    cm = COLON_DURATION_RE.fullmatch(stripped)
+    if cm:
+        if cm.group(3) is not None:
+            return int(cm.group(1)) * 3600 + int(cm.group(2)) * 60 + int(cm.group(3))
+        return int(cm.group(1)) * 60 + int(cm.group(2))
+    return None
 
 
 def _flatten(node: Mapping[str, Any], out: list[Mapping[str, Any]]) -> None:
@@ -1160,7 +1611,9 @@ __all__ = [
     "parse_duration_seconds",
     "parse_measure_tree",
     "parse_plate_state_tree",
+    "parse_preferences_page_tree",
     "parse_repair_report_tree",
+    "parse_resin_calibration_tree",
     "parse_slice_settings_tree",
     "parse_support_advanced_tree",
     "read_live_plate_state",
