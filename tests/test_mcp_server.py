@@ -9,6 +9,7 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+import elegoo_satellite_mcp
 from elegoo_satellite_mcp.config import AppConfig
 from elegoo_satellite_mcp.server import create_mcp_server
 
@@ -20,6 +21,7 @@ EXPECTED_TOOLS = {
     "satellite_list_profiles",
     "satellite_ui_dump",
     "satellite_screenshot",
+    "satellite_device_details",
     # Layer 1B: Controlled GUI actions
     "satellite_launch",
     "satellite_dismiss_dialog",
@@ -33,6 +35,19 @@ EXPECTED_TOOLS = {
     "satellite_slice",
     "satellite_export",
     "satellite_save_project",
+    "satellite_transform",
+    "satellite_duplicate_array",
+    "satellite_hollow",
+    "satellite_holes",
+    "satellite_repair_mesh",
+    "satellite_cut",
+    "satellite_boolean",
+    "satellite_merge_or_split",
+    "satellite_label",
+    "satellite_measure",
+    "satellite_collision_check",
+    "satellite_slice_settings",
+    "satellite_support_settings",
     # Layer 2: UVtools CLI
     "slice_inspect",
     "slice_analyze",
@@ -62,6 +77,11 @@ async def test_mcp_stdio_handshake_tool_list_and_clean_stdout(tmp_path: Path) ->
             for tool in tools_res.tools:
                 assert tool.annotations is not None
                 assert tool.description
+                props = (tool.input_schema or {}).get("properties", {})
+                for param_name, prop_schema in props.items():
+                    assert prop_schema.get("description"), (
+                        f"Tool '{tool.name}' parameter '{param_name}' is missing a schema description"
+                    )
 
             # Invoke an offline read-only tool over real stdio
             call_res = await session.call_tool("satellite_list_profiles", {"limit": 3})
@@ -69,6 +89,7 @@ async def test_mcp_stdio_handshake_tool_list_and_clean_stdout(tmp_path: Path) ->
 
 
 def test_create_mcp_server_with_explicit_config(tmp_path: Path) -> None:
+    """Verify server factory works with an explicit AppConfig and package ships py.typed."""
     cfg = AppConfig(
         satellite_exe=None,
         satellite_install_dir=None,
@@ -78,3 +99,5 @@ def test_create_mcp_server_with_explicit_config(tmp_path: Path) -> None:
     )
     srv = create_mcp_server(cfg)
     assert srv.name == "elegoo-satellite-mcp"
+    pkg_dir = Path(elegoo_satellite_mcp.__file__).parent
+    assert (pkg_dir / "py.typed").is_file()

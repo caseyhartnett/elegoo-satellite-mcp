@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from elegoo_satellite_mcp.config import AppConfig
+from elegoo_satellite_mcp.types import (
+    CavityCheckType,
+    ImportPlacement,
+    PartAction,
+    WindowMeta,
+)
 from elegoo_satellite_mcp.uia.selectors import SELECTORS
 from elegoo_satellite_mcp.uia.state import read_live_plate_state
 from elegoo_satellite_mcp.uia.window import (
+    KNOWN_MODAL_CLASSES,
+    NON_BLOCKING_PANEL_CLASSES,
     check_uipi_mismatch,
     ensure_restored,
     enumerate_satellite_hwnds,
@@ -18,11 +27,11 @@ from elegoo_satellite_mcp.uia.window import (
     inspect_open_dialogs,
 )
 
-SUPPORTED_IMPORT_EXTENSIONS: frozenset[str] = frozenset(
+SUPPORTED_IMPORT_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".stl", ".3mf", ".obj", ".ply", ".stp", ".step", ".off", ".elesat", ".goo"}
 )
 
-PLACEMENT_RADIO_MAP: dict[str, str] = {
+PLACEMENT_RADIO_MAP: Final[dict[str, str]] = {
     "original": "Original",
     "auto": "Automatic",
     "bottom": "Automatic Bottom Placement",
@@ -31,7 +40,16 @@ PLACEMENT_RADIO_MAP: dict[str, str] = {
 
 
 def dismiss_modal_dialog(button_name: str = "") -> dict[str, Any]:
-    """Dismiss an open SatelLite modal dialog (`VoxMessageBox`, `DialogVDTComplete`, `#32770`)."""
+    """Dismiss an open SatelLite modal dialog (``VoxMessageBox``, ``DialogVDTComplete``, ``#32770``).
+
+    Args:
+        button_name: Optional button label to click (e.g., ``"No"``, ``"Yes"``, ``"OK"``).
+            When empty, falls back to the dialog's close button or ``Escape``.
+
+    Returns:
+        Result dictionary indicating whether a modal was dismissed and which control
+        was activated.
+    """
     import uiautomation as auto  # type: ignore[import-untyped]
 
     ctrl, meta = find_main_window()
@@ -43,9 +61,9 @@ def dismiss_modal_dialog(button_name: str = "") -> dict[str, Any]:
     if not dialogs:
         return {"ok": True, "dismissed": False, "message": "No open modal dialogs found."}
 
-    # 1. Check top-level Win32 dialogs (#32770)
+    # 1. Check top-level modal dialogs (#32770, VoxMessageBox, etc.)
     for hw in enumerate_satellite_hwnds():
-        if hw["pid"] == pid and hw["class_name"] != SELECTORS.main_window_class:
+        if hw["pid"] == pid and hw["class_name"] in KNOWN_MODAL_CLASSES:
             dlg = auto.ControlFromHandle(hw["hwnd"])
             if dlg is not None:
                 if button_name:
@@ -61,7 +79,7 @@ def dismiss_modal_dialog(button_name: str = "") -> dict[str, Any]:
     # 2. Check Qt child WindowControls (VoxMessageBox, DialogVDTComplete, CustomInfoDialog)
     for child in ctrl.GetChildren():
         cls = child.ClassName or ""
-        if cls in ("MainWindowFrame", "DockWidgetBottomPlane", "Dialog2dNest"):
+        if cls == "MainWindowFrame" or cls in NON_BLOCKING_PANEL_CLASSES:
             continue
         if child.ControlTypeName == "WindowControl":
             if button_name:
@@ -84,8 +102,17 @@ def dismiss_modal_dialog(button_name: str = "") -> dict[str, Any]:
 
 
 def select_printer_profile(config: AppConfig, printer_name: str) -> dict[str, Any]:
-    """Switch the active printer profile in `BasicInfoDockWidget`."""
-    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    """Switch the active printer profile in ``BasicInfoDockWidget``.
+
+    Args:
+        config: Application configuration used to refresh plate state after selection.
+        printer_name: Exact or substring name of a printer profile present in the dropdown.
+
+    Returns:
+        Result dictionary containing the selected ``printer``, ``build_plate_mm``,
+        and updated ``layer_thickness_um``.
+    """
+    ctrl, _meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
     if err:
         return err
     return _select_basic_info_combo(
@@ -98,8 +125,17 @@ def select_printer_profile(config: AppConfig, printer_name: str) -> dict[str, An
 
 
 def select_resin_profile(config: AppConfig, resin_name: str) -> dict[str, Any]:
-    """Switch the active resin profile in `BasicInfoDockWidget`."""
-    ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
+    """Switch the active resin profile in ``BasicInfoDockWidget``.
+
+    Args:
+        config: Application configuration used to refresh plate state after selection.
+        resin_name: Exact or substring name of a resin profile present in the dropdown.
+
+    Returns:
+        Result dictionary containing the selected ``resin``, ``build_plate_mm``,
+        and updated ``layer_thickness_um``.
+    """
+    ctrl, _meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
     if err:
         return err
     return _select_basic_info_combo(
@@ -115,10 +151,23 @@ def import_model_file(
     config: AppConfig,
     file_path: str,
     *,
-    placement: str = "auto",
+    placement: ImportPlacement | str = "auto",
     check_quality: bool = False,
 ) -> dict[str, Any]:
-    """Import a 3D model (`.stl`, `.3mf`, `.obj`, `.step`, etc.) onto the build plate."""
+    """Import a 3D model or project (``.stl``, ``.3mf``, ``.obj``, ``.step``, ``.elesat``) onto the plate.
+
+    Args:
+        config: Application configuration used to read before/after plate state.
+        file_path: Local path to the model or project file to import.
+        placement: Placement radio mode (``"auto"``, ``"bottom"``, ``"bottom_center"``,
+            or ``"original"``).
+        check_quality: When ``True``, enables SatelLite's ``Check Model Quality``
+            checkbox inside the File Open dialog.
+
+    Returns:
+        Result dictionary containing imported file path, ``parts_before``,
+        ``parts_after``, ``added_parts``, and updated ``telemetry``.
+    """
     resolved = Path(file_path).expanduser().resolve()
     if not resolved.is_file():
         return {"ok": False, "error": f"Model file does not exist: {resolved}"}
@@ -210,12 +259,24 @@ def import_model_file(
 
 def manage_plate_parts(
     config: AppConfig,
-    action: str,
+    action: PartAction | str,
     *,
     part_name: str = "",
     new_name: str = "",
 ) -> dict[str, Any]:
-    """Select, delete, duplicate, rename, or clear parts on the build plate."""
+    """Select, delete, duplicate, rename, or clear parts in the Part List tree.
+
+    Args:
+        config: Application configuration used to refresh plate state.
+        action: Operation to execute: ``"select"``, ``"delete"``, ``"duplicate"``,
+            ``"rename"``, or ``"clear_all"``.
+        part_name: Exact or substring part name to target (defaults to the first part
+            when omitted).
+        new_name: Replacement name required when ``action="rename"``.
+
+    Returns:
+        Result dictionary with ``ok``, executed ``action``, and updated ``parts_after``.
+    """
     act = action.strip().lower()
     valid_actions = ("select", "delete", "clear_all", "duplicate", "rename")
     if act not in valid_actions:
@@ -320,8 +381,30 @@ def orient_and_arrange_parts(
     arrange: bool = True,
     part_interval_mm: float | None = None,
     border_distance_mm: float | None = None,
+    reserved_z_mm: float | None = None,
+    models_scope: str = "all",
+    z_rotation_step: str = "",
+    move_to_center: bool | None = None,
 ) -> dict[str, Any]:
-    """Run SatelLite's built-in Auto Bottom-Plane Orientation and/or 2D Nesting Arrange."""
+    """Run SatelLite's Auto Bottom-Plane Orientation and/or 2D Nesting Arrange.
+
+    Args:
+        config: Application configuration used to refresh plate state.
+        part_name: Optional part name to select before running orientation/nesting
+            (defaults to the first loaded part when omitted).
+        auto_orient: Run ``BottomPlane`` auto orientation before arranging.
+        arrange: Run ``2DNesting`` plate layout arrangement.
+        part_interval_mm: Optional spacing between adjacent parts in millimeters.
+        border_distance_mm: Optional margin from the build plate edges in millimeters.
+        reserved_z_mm: Optional reserved Z-axis distance in millimeters.
+        models_scope: Arrange scope: ``"all"`` (All Models) or ``"selected"`` (Selected Models).
+        z_rotation_step: Optional Z-axis rotation step dropdown value (e.g. ``"No rotation"``, ``"20°"``).
+        move_to_center: Optional toggle for ``Move to center after nesting``.
+
+    Returns:
+        Result dictionary listing ``selected_part``, ``steps_executed``, updated
+        ``parts``, and ``telemetry``.
+    """
     ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
     if err:
         return err
@@ -376,7 +459,18 @@ def orient_and_arrange_parts(
         if arr_panel is None:
             return {"ok": False, "error": "Arrange (2DNesting) panel did not open."}
 
-        # Optionally update Part interval & Border Distance spinners (1st and 2nd VoxLineEdit)
+        scope_label = "Selected Models" if models_scope.strip().lower() == "selected" else "All Models"
+        scope_radio = arr_panel.RadioButtonControl(searchDepth=14, Name=scope_label)
+        if scope_radio.Exists(0.3, 0):
+            try:
+                scope_radio.GetSelectionItemPattern().Select()
+            except Exception:
+                try:
+                    scope_radio.GetInvokePattern().Invoke()
+                except Exception:
+                    pass
+
+        # Part interval, Border Distance, Reserved Z-axis Distance spinners (1st, 2nd, 3rd VoxLineEdit)
         line_edits = _find_all_by_class(arr_panel, "VoxLineEdit")
         if part_interval_mm is not None and len(line_edits) >= 1:
             try:
@@ -388,6 +482,26 @@ def orient_and_arrange_parts(
                 line_edits[1].GetValuePattern().SetValue(f"{border_distance_mm:.3f}")
             except Exception:
                 pass
+        if reserved_z_mm is not None and len(line_edits) >= 3:
+            try:
+                line_edits[2].GetValuePattern().SetValue(f"{reserved_z_mm:.3f}")
+            except Exception:
+                pass
+
+        if z_rotation_step.strip():
+            combos = _find_all_by_class(arr_panel, SELECTORS.combo_box_class)
+            if combos:
+                _select_combo_item(combos[0], z_rotation_step)
+
+        if move_to_center is not None:
+            chk = arr_panel.CheckBoxControl(searchDepth=14, Name="Move to center after nesting")
+            if chk.Exists(0.3, 0):
+                try:
+                    cur = bool(int(chk.GetTogglePattern().ToggleState))
+                    if cur != move_to_center:
+                        chk.GetTogglePattern().Toggle()
+                except Exception:
+                    pass
 
         ok_btn = _find_by_id_suffix(arr_panel, SELECTORS.arrange_confirm_btn_suffix)
         if ok_btn is None:
@@ -410,11 +524,21 @@ def orient_and_arrange_parts(
 def run_cavity_check(
     config: AppConfig,
     *,
-    check_type: str = "Manual",
+    check_type: CavityCheckType | str = "Manual",
     max_cavities: int | None = None,
     auto_remove: bool = False,
 ) -> dict[str, Any]:
-    """Run SatelLite's Cavity Check on the loaded plate and return detected cavities."""
+    """Run SatelLite's Cavity Check on the loaded plate and return detected cavities.
+
+    Args:
+        config: Application configuration used to read post-check plate state.
+        check_type: Cavity check mode (``"Manual"`` or ``"Auto"``).
+        max_cavities: Optional maximum cavity count limit in ``WidgetModelCheck``.
+        auto_remove: When ``True``, clicks ``Auto remove`` after cavity detection.
+
+    Returns:
+        Result dictionary with ``ok``, ``auto_remove_applied``, and ``cavity_check``.
+    """
     ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
     if err:
         return err
@@ -484,7 +608,19 @@ def apply_auto_supports(
     clear_existing: bool = False,
     exit_support_mode: bool = True,
 ) -> dict[str, Any]:
-    """Select an EVO/Tree/custom support preset (`.satsup`) and run `Generate Auto Support`."""
+    """Open Support mode, select an EVO/Tree/``.satsup`` preset, and run auto-supports.
+
+    Args:
+        config: Application configuration used to read post-support telemetry.
+        preset_name: Optional exact or substring name of a support preset to choose.
+        part_name: Optional part name to select before entering Support mode.
+        clear_existing: When ``True``, clicks ``Delete All Supports`` before generating.
+        exit_support_mode: When ``True``, clicks ``Back`` after generation completes.
+
+    Returns:
+        Result dictionary containing selected ``preset``, ``available_presets``,
+        ``exited_support_mode``, and updated ``telemetry``.
+    """
     ctrl, meta, err = _prepare_for_dock_action(exit_support=False, close_subpanels=True)
     if err:
         return err
@@ -570,7 +706,16 @@ def apply_auto_supports(
 
 
 def trigger_slice(config: AppConfig, *, timeout_s: float | None = None) -> dict[str, Any]:
-    """Trigger `Slice` on the `Prepare` tab and wait until `Preview` telemetry is ready."""
+    """Trigger ``Slice`` on the ``Prepare`` tab and wait until ``Preview`` telemetry is ready.
+
+    Args:
+        config: Application configuration providing the default ``slice_timeout_s``.
+        timeout_s: Optional override for the maximum seconds to wait for slicing.
+
+    Returns:
+        Result dictionary with ``ok``, ``slice_elapsed_s``, ``active_tab``,
+        ``printer``, ``resin``, and post-slice ``telemetry``.
+    """
     ctrl, meta, err = _prepare_for_dock_action(exit_support=True, close_subpanels=True)
     if err:
         return err
@@ -628,7 +773,22 @@ def export_sliced_file(
     overwrite: bool = False,
     timeout_s: float = 120.0,
 ) -> dict[str, Any]:
-    """Export the sliced `.goo` / `.ctb` from `Preview` tab and dismiss `DialogVDTComplete`."""
+    """Export the sliced ``.goo`` / ``.ctb`` from ``Preview`` and close ``DialogVDTComplete``.
+
+    Closing ``DialogVDTComplete`` automatically prevents a known SatelLite crash when
+    subsequent actions switch ribbon tabs while the completion modal is still open.
+
+    Args:
+        config: Application configuration (reserved for consistency across actions).
+        output_path: Destination filesystem path for the exported slice file.
+        overwrite: Allow replacing an existing file at ``output_path``.
+        timeout_s: Maximum seconds to wait for export completion.
+
+    Returns:
+        Result dictionary with ``ok``, ``output_path``, ``size_bytes``,
+        ``estimated_print_time``, ``completion_modal_dismissed``, and timing.
+    """
+    _ = config
     dest = Path(output_path).expanduser().resolve()
     if dest.exists() and not overwrite:
         return {
@@ -719,7 +879,16 @@ def save_project_file(
     *,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Save the current SatelLite project (`.elesat`)."""
+    """Save the active SatelLite project as an ``.elesat`` file.
+
+    Args:
+        output_path: Destination path for Save As (appends ``.elesat`` if missing).
+            When ``None``, triggers in-place save (``Ctrl+S``) for an already-saved project.
+        overwrite: Allow replacing an existing file at ``output_path``.
+
+    Returns:
+        Result dictionary with ``ok``, ``output_path``, and ``size_bytes``.
+    """
     ctrl, meta, err = _require_ready_window()
     if err:
         return err
@@ -774,7 +943,8 @@ def save_project_file(
 # ---------------------------------------------------------------------------
 
 
-def _require_ready_window() -> tuple[Any | None, dict[str, Any] | None, dict[str, Any] | None]:
+def _require_ready_window() -> tuple[Any | None, WindowMeta | None, dict[str, Any] | None]:
+    """Locate SatelLite's main window and enforce UIPI, restore, and modal safety guards."""
     ctrl, meta = find_main_window()
     if ctrl is None or meta is None:
         return None, None, {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
@@ -805,7 +975,8 @@ def _prepare_for_dock_action(
     *,
     exit_support: bool,
     close_subpanels: bool,
-) -> tuple[Any | None, dict[str, Any] | None, dict[str, Any] | None]:
+) -> tuple[Any | None, WindowMeta | None, dict[str, Any] | None]:
+    """Ensure SatelLite is ready on the ``Prepare`` tab with conflicting sub-panels closed."""
     ctrl, meta, err = _require_ready_window()
     if err:
         return None, None, err
@@ -815,14 +986,42 @@ def _prepare_for_dock_action(
     if exit_support:
         _exit_support_mode_if_active(ctrl)
     if close_subpanels:
-        _close_subpanel_if_open(
-            ctrl, SELECTORS.bottom_plane_panel_id, SELECTORS.bottom_plane_close_btn_suffix
-        )
-        _close_subpanel_if_open(ctrl, SELECTORS.arrange_panel_id, SELECTORS.arrange_close_btn_suffix)
+        _close_all_non_blocking_panels(ctrl)
     return ctrl, meta, None
 
 
+def _close_all_non_blocking_panels(main_ctrl: Any) -> None:
+    """Close any open floating Prepare or Support tool panels."""
+    try:
+        children = list(main_ctrl.GetChildren())
+    except Exception:
+        return
+    for child in children:
+        try:
+            cls = child.ClassName or ""
+        except Exception:
+            continue
+        if cls not in NON_BLOCKING_PANEL_CLASSES:
+            continue
+        close_btn = _find_by_id_suffix(child, SELECTORS.panel_close_btn_suffix)
+        if close_btn is None:
+            close_btn = child.ButtonControl(searchDepth=12, ClassName="QPushButton")
+        if close_btn is not None and getattr(close_btn, "Exists", lambda *_: True)(0.15, 0):
+            try:
+                close_btn.GetInvokePattern().Invoke()
+                time.sleep(0.25)
+                continue
+            except Exception:
+                pass
+        try:
+            child.SendKeys("{Esc}")
+            time.sleep(0.2)
+        except Exception:
+            pass
+
+
 def _switch_ribbon_tab(main_ctrl: Any, tab_name: str) -> bool:
+    """Activate a named ribbon tab (``Start``, ``Prepare``, ``Preview``, or ``Device``)."""
     ribbon = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.ribbon_bar_id)
     if not ribbon.Exists(1.0, 0):
         return False
@@ -840,6 +1039,7 @@ def _switch_ribbon_tab(main_ctrl: Any, tab_name: str) -> bool:
 
 
 def _exit_support_mode_if_active(main_ctrl: Any) -> bool:
+    """Click ``Back`` inside ``ELEGOODockSupportWidget`` when Support mode is open."""
     dock = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
     if not dock.Exists(0.5, 0):
         return False
@@ -864,6 +1064,7 @@ def _select_basic_info_combo(
     target_name: str,
     field_label: str,
 ) -> dict[str, Any]:
+    """Select an option from the Printer (index 0) or Resin (index 1) ``VoxComboBox``."""
     dock = main_ctrl.Control(searchDepth=5, AutomationId=SELECTORS.part_list_dock_id)
     basic = _find_child_by_class(dock, SELECTORS.basic_info_class, max_depth=12)
     if basic is None:
@@ -894,6 +1095,7 @@ def _select_basic_info_combo(
 
 
 def _get_live_combo_items(combo_ctrl: Any) -> list[str]:
+    """Return non-empty option labels currently exposed under a live ``VoxComboBox``."""
     out: list[str] = []
     for child in _walk_descendants(combo_ctrl, max_depth=4):
         if child.ControlTypeName == "ListItemControl":
@@ -904,6 +1106,7 @@ def _get_live_combo_items(combo_ctrl: Any) -> list[str]:
 
 
 def _select_combo_item(combo_ctrl: Any, query: str) -> str | None:
+    """Select a combo box item by exact case-insensitive match, falling back to substring."""
     needle = query.strip().lower()
     if not needle:
         return None
@@ -937,7 +1140,7 @@ def _select_combo_item(combo_ctrl: Any, query: str) -> str | None:
 
 
 def _invoke_async(ctrl: Any) -> None:
-    """Run UIA `InvokePattern.Invoke()` on a daemon thread so modal slots never hang."""
+    """Run UIA ``InvokePattern.Invoke()`` on a daemon thread so modal slots never block."""
     import uiautomation as auto  # type: ignore[import-untyped]
 
     def _runner() -> None:
@@ -951,6 +1154,7 @@ def _invoke_async(ctrl: Any) -> None:
 
 
 def _wait_for_win32_file_dialog(pid: int, *, timeout_s: float) -> Any | None:
+    """Poll for a native ``#32770`` Open/Save dialog owned by ``pid`` until ``timeout_s``."""
     import uiautomation as auto  # type: ignore[import-untyped]
 
     deadline = time.time() + timeout_s
@@ -966,6 +1170,7 @@ def _wait_for_win32_file_dialog(pid: int, *, timeout_s: float) -> Any | None:
 
 
 def _fill_and_submit_file_dialog(dlg: Any, file_path: str, *, is_save: bool) -> dict[str, Any]:
+    """Populate the filename edit box in a Win32 ``#32770`` dialog and submit it."""
     edit = dlg.EditControl(searchDepth=7, AutomationId="1001" if is_save else "1148")
     if not edit.Exists(0.4, 0):
         edit = dlg.EditControl(searchDepth=7, AutomationId="1148" if is_save else "1001")
@@ -993,6 +1198,7 @@ def _fill_and_submit_file_dialog(dlg: Any, file_path: str, *, is_save: bool) -> 
 
 
 def _click_toolbar_ratio(main_ctrl: Any, toolbar_id: str, tool_key: str) -> bool:
+    """Click a floating ``QQuickWidget`` toolbar icon by its verified relative coordinates."""
     import uiautomation as auto  # type: ignore[import-untyped]
 
     ratios = (
@@ -1020,6 +1226,7 @@ def _click_toolbar_ratio(main_ctrl: Any, toolbar_id: str, tool_key: str) -> bool
 
 
 def _list_part_tree_items(tree_ctrl: Any) -> list[tuple[str, Any]]:
+    """Return ``(part_name, tree_item_control)`` pairs excluding platform section headers."""
     items: list[tuple[str, Any]] = []
     for child in tree_ctrl.GetChildren():
         if child.ControlTypeName != "TreeItemControl":
@@ -1036,9 +1243,10 @@ def _list_part_tree_items(tree_ctrl: Any) -> list[tuple[str, Any]]:
 
 
 def _match_tree_item(
-    items: list[tuple[str, Any]],
+    items: Sequence[tuple[str, Any]],
     part_name: str,
 ) -> tuple[str, Any] | None:
+    """Match a part by exact name, substring, or first item when ``part_name`` is empty."""
     needle = part_name.strip().lower()
     if not needle:
         return items[0] if items else None
@@ -1058,6 +1266,7 @@ def _invoke_part_context_action(
     *,
     async_invoke: bool = False,
 ) -> bool:
+    """Right-click a Part List item and invoke a named action from SatelLite's ``UtekMenu``."""
     item_ctrl.RightClick(simulateMove=False)
     time.sleep(0.35)
     for child in main_ctrl.GetChildren():
@@ -1088,6 +1297,7 @@ def _invoke_part_context_action(
 
 
 def _delete_single_tree_item(main_ctrl: Any, item_ctrl: Any) -> None:
+    """Delete one part via context menu or ``Delete`` key, confirming any delete dialog."""
     if not _invoke_part_context_action(main_ctrl, item_ctrl, "Delete", async_invoke=True):
         item_ctrl.Click(simulateMove=False)
         time.sleep(0.15)
@@ -1106,6 +1316,7 @@ def _delete_single_tree_item(main_ctrl: Any, item_ctrl: Any) -> None:
 
 
 def _wait_for_child_panel(main_ctrl: Any, panel_id: str, *, timeout_s: float) -> Any | None:
+    """Poll until a child tool panel matching ``panel_id`` appears under ``main_ctrl``."""
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         panel = main_ctrl.Control(searchDepth=4, AutomationId=panel_id)
@@ -1116,6 +1327,7 @@ def _wait_for_child_panel(main_ctrl: Any, panel_id: str, *, timeout_s: float) ->
 
 
 def _close_subpanel_if_open(main_ctrl: Any, panel_id: str, close_suffix: str) -> None:
+    """Close a floating Prepare tool panel (e.g., ``BottomPlane`` or ``2DNesting``) if visible."""
     panel = main_ctrl.Control(searchDepth=4, AutomationId=panel_id)
     if not panel.Exists(0.15, 0):
         return
@@ -1138,6 +1350,7 @@ def _wait_until_no_blocking_modals(
     min_wait_s: float,
     timeout_s: float,
 ) -> None:
+    """Wait ``min_wait_s`` and then poll until no blocking progress/modal dialogs remain."""
     time.sleep(min_wait_s)
     deadline = time.time() + timeout_s
     while time.time() < deadline:
@@ -1147,6 +1360,7 @@ def _wait_until_no_blocking_modals(
 
 
 def _extract_export_dialog_print_time(complete_dlg: Any) -> str | None:
+    """Extract the estimated print time string shown inside ``DialogVDTComplete``."""
     labels = [
         (c.Name or "").strip()
         for c in _walk_descendants(complete_dlg, max_depth=8)
@@ -1159,6 +1373,7 @@ def _extract_export_dialog_print_time(complete_dlg: Any) -> str | None:
 
 
 def _walk_descendants(root_ctrl: Any, *, max_depth: int, _depth: int = 0) -> list[Any]:
+    """Collect descendant UIA controls beneath ``root_ctrl`` up to ``max_depth``."""
     out: list[Any] = []
     if _depth > max_depth:
         return out
@@ -1174,6 +1389,7 @@ def _walk_descendants(root_ctrl: Any, *, max_depth: int, _depth: int = 0) -> lis
 
 
 def _find_child_by_class(root_ctrl: Any, class_name: str, *, max_depth: int) -> Any | None:
+    """Return the first descendant UIA control whose ``ClassName`` equals ``class_name``."""
     for c in _walk_descendants(root_ctrl, max_depth=max_depth):
         try:
             if c.ClassName == class_name:
@@ -1184,6 +1400,7 @@ def _find_child_by_class(root_ctrl: Any, class_name: str, *, max_depth: int) -> 
 
 
 def _find_all_by_class(root_ctrl: Any, class_name: str, *, max_depth: int = 16) -> list[Any]:
+    """Return all descendant UIA controls whose ``ClassName`` equals ``class_name``."""
     matches: list[Any] = []
     for c in _walk_descendants(root_ctrl, max_depth=max_depth):
         try:
@@ -1195,6 +1412,7 @@ def _find_all_by_class(root_ctrl: Any, class_name: str, *, max_depth: int = 16) 
 
 
 def _find_by_id_suffix(root_ctrl: Any, suffix: str, *, max_depth: int = 16) -> Any | None:
+    """Return the first descendant UIA control whose ``AutomationId`` ends with ``suffix``."""
     for c in _walk_descendants(root_ctrl, max_depth=max_depth):
         try:
             if (c.AutomationId or "").endswith(suffix):
@@ -1202,3 +1420,20 @@ def _find_by_id_suffix(root_ctrl: Any, suffix: str, *, max_depth: int = 16) -> A
         except Exception:
             continue
     return None
+
+
+__all__ = [
+    "PLACEMENT_RADIO_MAP",
+    "SUPPORTED_IMPORT_EXTENSIONS",
+    "apply_auto_supports",
+    "dismiss_modal_dialog",
+    "export_sliced_file",
+    "import_model_file",
+    "manage_plate_parts",
+    "orient_and_arrange_parts",
+    "run_cavity_check",
+    "save_project_file",
+    "select_printer_profile",
+    "select_resin_profile",
+    "trigger_slice",
+]

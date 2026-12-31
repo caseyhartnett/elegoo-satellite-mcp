@@ -19,8 +19,9 @@ import os
 import re
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 if sys.platform != "win32":
     raise SystemExit("probe_uia.py requires Windows (win32).")
@@ -31,10 +32,10 @@ auto.Logger.SetLogFile("")
 auto.Logger.Write = lambda *args, **kwargs: None  # type: ignore[method-assign]
 auto.SetGlobalSearchTimeout(2.0)
 
-EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-USER_PATH_RE = re.compile(r"([A-Za-z]:\\Users\\)([^\\/\"]+)", re.IGNORECASE)
+EMAIL_RE: Final[re.Pattern[str]] = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+USER_PATH_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z]:\\Users\\)([^\\/\"]+)", re.IGNORECASE)
 
-PATTERN_IDS: list[tuple[str, int]] = [
+PATTERN_IDS: Final[list[tuple[str, int]]] = [
     ("Invoke", auto.PatternId.InvokePattern),
     ("Value", auto.PatternId.ValuePattern),
     ("SelectionItem", auto.PatternId.SelectionItemPattern),
@@ -49,7 +50,14 @@ PATTERN_IDS: list[tuple[str, int]] = [
 
 
 def scrub_pii(text: str | None) -> str:
-    """Redact Windows usernames, user directories, and email addresses."""
+    """Redact Windows usernames, user home paths, and email addresses from text.
+
+    Args:
+        text: Raw string read from a UIA control property.
+
+    Returns:
+        Sanitized string safe to commit in test fixtures.
+    """
     if not text:
         return ""
     cleaned = EMAIL_RE.sub("<REDACTED_EMAIL>", text)
@@ -63,8 +71,15 @@ def scrub_pii(text: str | None) -> str:
     return cleaned
 
 
-def detect_patterns(ctrl: auto.Control) -> tuple[list[str], dict[str, Any]]:
-    """Inspect which UIA patterns a control supports and read safe values."""
+def detect_patterns(ctrl: Any) -> tuple[list[str], dict[str, Any]]:
+    """Inspect supported UIA patterns on ``ctrl`` and extract safe read-only values.
+
+    Args:
+        ctrl: Live ``uiautomation.Control`` instance.
+
+    Returns:
+        Tuple of ``(supported_pattern_names, extracted_pattern_values)``.
+    """
     supported: list[str] = []
     extras: dict[str, Any] = {}
     raw_elem = getattr(ctrl, "Element", None)
@@ -111,14 +126,25 @@ def detect_patterns(ctrl: auto.Control) -> tuple[list[str], dict[str, Any]]:
 
 
 def serialize_control(
-    ctrl: auto.Control,
+    ctrl: Any,
     *,
     depth: int,
     max_depth: int,
     counter: list[int],
     max_nodes: int,
 ) -> dict[str, Any] | None:
-    """Recursively serialize a UIA control node."""
+    """Recursively serialize a live UIA control node with PII redaction.
+
+    Args:
+        ctrl: Live ``uiautomation.Control`` instance.
+        depth: Current recursion depth.
+        max_depth: Maximum depth to traverse.
+        counter: Single-element mutable list tracking total serialized nodes.
+        max_nodes: Hard ceiling on total nodes visited.
+
+    Returns:
+        Serialized control dictionary, or ``None`` once ``max_nodes`` is reached.
+    """
     if counter[0] >= max_nodes:
         return None
     counter[0] += 1
@@ -170,9 +196,13 @@ def serialize_control(
     return node
 
 
-def find_satellite_windows() -> list[auto.Control]:
-    """Find all visible top-level windows belonging to ELEGOO SatelLite via fast Win32 EnumWindows."""
-    matches: list[auto.Control] = []
+def find_satellite_windows() -> list[Any]:
+    """Find all visible top-level windows belonging to ELEGOO SatelLite via ``EnumWindows``.
+
+    Returns:
+        List of bound ``uiautomation.Control`` window instances.
+    """
+    matches: list[Any] = []
     user32 = ctypes.windll.user32
 
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -219,7 +249,14 @@ def find_satellite_windows() -> list[auto.Control]:
 
 
 def get_process_image_name(pid: int) -> str:
-    """Query Win32 process executable basename for a PID without psutil."""
+    """Query the Win32 process executable basename for ``pid`` without ``psutil``.
+
+    Args:
+        pid: Windows process identifier.
+
+    Returns:
+        Executable basename, or ``""`` when access is denied or the PID is invalid.
+    """
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
@@ -236,20 +273,28 @@ def get_process_image_name(pid: int) -> str:
 
 
 def flatten_tree(node: dict[str, Any], out: list[dict[str, Any]]) -> None:
-    """Flatten nested control dict for summary filtering."""
+    """Flatten a nested serialized control tree into a pre-order list without children."""
     slim = {k: v for k, v in node.items() if k != "children"}
     out.append(slim)
     for child in node.get("children", []):
         flatten_tree(child, out)
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the read-only UIA snapshot probe CLI.
+
+    Args:
+        argv: Optional CLI argument list. Defaults to ``sys.argv[1:]`` when ``None``.
+
+    Returns:
+        ``0`` on successful capture, or ``1`` if no SatelLite windows were found.
+    """
     parser = argparse.ArgumentParser(description="Read-only UIA tree probe for ELEGOO SatelLite")
     parser.add_argument("--max-depth", type=int, default=12, help="Maximum UIA tree depth")
     parser.add_argument("--max-nodes", type=int, default=2500, help="Maximum control nodes")
     parser.add_argument("--filter-name", type=str, default="", help="Substring filter on Name/Class/Id")
     parser.add_argument("--output", type=str, default="", help="Optional JSON file output path")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     with auto.UIAutomationInitializerInThread():
         t0 = time.perf_counter()

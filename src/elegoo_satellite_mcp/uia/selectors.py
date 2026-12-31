@@ -1,20 +1,30 @@
 """Versioned Windows UIA selector registry for ELEGOO SatelLite (v1.0.2.x / VoxelDance 4.1).
 
-Isolating all AutomationIds, ClassNames, English labels, and toolbar ratios in one file
-allows contributors to support future SatelLite releases with a 1-file update using
-`scripts/probe_uia.py`.
+Isolating all ``AutomationId`` values, Qt ``ClassName`` identifiers, English UI labels,
+and floating ``QQuickWidget`` toolbar ratios in one module lets contributors update
+support for future SatelLite releases in a single file using ``scripts/probe_uia.py``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 
-SATELLITE_SELECTOR_VERSION = "1.0.2.x"
+SATELLITE_SELECTOR_VERSION: Final[str] = "1.0.2.x"
 
 
 @dataclass(frozen=True)
 class SatelLiteSelectors:
-    """Verified UIA identifiers for ELEGOO SatelLite v1.0.2.43."""
+    """Verified UIA identifiers and toolbar ratios for ELEGOO SatelLite v1.0.2.43.
+
+    Attributes:
+        main_window_class: Top-level Win32 class name for SatelLite's main window.
+        ribbon_tabs: Canonical English ribbon tab names in left-to-right order.
+        left_tool_ratios: ``(tool_key, x_ratio, y_ratio)`` click targets relative to
+            the floating ``prepareFuncWidget`` vertical toolbar bounding box.
+        top_tool_ratios: ``(tool_key, x_ratio, y_ratio)`` click targets relative to
+            the floating ``centreFuncWgt`` horizontal toolbar bounding box.
+    """
 
     # Top-level & core containers
     main_window_class: str = "WindowClass"
@@ -33,11 +43,16 @@ class SatelLiteSelectors:
     # Prepare tab docks & widgets
     part_list_dock_id: str = "MainWidget.MainWindow.PartListDock"
     basic_info_class: str = "ELEGOO::BasicInfoDockWidget"
+    action_combo_class: str = "ELEGOO::ActionComboBox"
     support_dock_class: str = "ELEGOO::ELEGOODockSupportWidget"
     mesh_tree_class: str = "ELEGOO::ElegooMeshTreeView"
     model_check_class: str = "Elegoo::WidgetModelCheck"
+    collision_check_class: str = "Elegoo::WidgetCollisionCheck"
     combo_box_class: str = "VoxComboBox"
     push_button_class: str = "ElegooPushButton"
+
+    # Common floating sub-panel close button suffix
+    panel_close_btn_suffix: str = ".widgetTitle.ButtonClose"
 
     # Prepare tool sub-panels (DockWidgetBottomPlane, Dialog2dNest)
     bottom_plane_panel_id: str = "MainWidget.MainWindow.BottomPlane"
@@ -51,10 +66,110 @@ class SatelLiteSelectors:
     arrange_confirm_btn_suffix: str = ".widgetMain.confirm"
     arrange_close_btn_suffix: str = ".widgetTitle.ButtonClose"
 
-    # Support mode buttons inside ELEGOODockSupportWidget
+    # Transform sub-panels (Move, Rotate, Scale, Mirror, Duplicate, Measure)
+    move_panel_id: str = "MainWidget.MainWindow.TranslateParts"
+    move_class: str = "DockWidgetTranslationPart"
+    move_apply_btn_suffix: str = ".widgetMain.apply"
+    move_place_plate_btn_suffix: str = ".widgetMain.pb_platfrom"
+    move_center_btn_suffix: str = ".widgetMain.pb_center"
+
+    rotate_panel_id: str = "MainWidget.MainWindow.RotateParts"
+    rotate_class: str = "DockWidgetRotatePart"
+    rotate_clear_btn_suffix: str = ".widgetMain.buttonClearRotation"
+    rotate_apply_btn_suffix: str = ".widgetMain.apply"
+
+    scale_panel_id: str = "MainWidget.MainWindow.ScaleParts"
+    scale_class: str = "DockWidgetScalePart"
+    scale_fit_btn_suffix: str = ".widgetMain.scale2Fit"
+    scale_apply_btn_suffix: str = ".widgetMain.apply"
+
+    mirror_panel_id: str = "MainWidget.MainWindow.MirrorParts"
+    mirror_class: str = "DockWidgetMirrorPart"
+    mirror_apply_btn_suffix: str = ".widgetMain.apply"
+
+    duplicate_panel_id: str = "MainWidget.MainWindow.DuplicateParts"
+    duplicate_class: str = "DockWidgetDuplicatePart"
+    duplicate_confirm_btn_suffix: str = ".widgetMain.confirm"
+
+    measure_panel_id: str = "MainWidget.MainWindow.DialogMeasureParts"
+    measure_class: str = "DockWidgetMeasurement"
+    measure_type_combo_suffix: str = ".widgetMain.widgetWrap.comboBoxType"
+    measure_reset_btn_suffix: str = ".widgetMain.clear_Info"
+    measure_apply_btn_suffix: str = ".widgetMain.dcancel_Info"
+
+    # Top-toolbar mesh prep sub-panels (Hollow, Holes/Perforator, Repair, Label, Boolean, Cut)
+    hollow_panel_id: str = "MainWidget.MainWindow.HollowParts"
+    hollow_class: str = "DialogInfill"
+    hollow_infill_chk_suffix: str = ".widgetMain.wgt_fill.useHatch"
+    hollow_infill_type_suffix: str = ".widgetMain.wgt_fill.widgetWrap.cbx_structType"
+    hollow_infill_size_suffix: str = ".val_size"
+    hollow_support_radius_suffix: str = ".ld_radio"
+    hollow_confirm_btn_suffix: str = ".widgetMain.confirm"
+
+    holes_panel_id: str = "MainWidget.MainWindow.dockPerf"
+    holes_class: str = "DockWidgetPerf"
+    holes_remove_chk_suffix: str = ".widgetMain.widgetRemoveHole.checkBoxRemoveHole"
+    holes_apply_btn_suffix: str = ".widgetMain.apply"
+
+    repair_panel_id: str = "MainWidget.MainWindow.AutomaticFix"
+    repair_class: str = "DialogAutoRepair"
+    repair_ok_btn_suffix: str = ".widgetMain.buttonOk"
+
+    label_panel_id: str = "MainWidget.MainWindow.LabelingDialog"
+    label_class: str = "DialogWidgetLabeling"
+    label_part_name_btn_suffix: str = ".widgetMain.pb_partName"
+    label_bold_btn_suffix: str = ".widgetMain.widgetFontButton.BoldBtn"
+    label_italic_btn_suffix: str = ".widgetMain.widgetFontButton.ItalicBtn"
+    label_left_btn_suffix: str = ".widgetMain.widgetFontButton.LeftBtn"
+    label_center_btn_suffix: str = ".widgetMain.widgetFontButton.CenterBtn"
+    label_right_btn_suffix: str = ".widgetMain.widgetFontButton.RightBtn"
+    label_confirm_btn_suffix: str = ".widgetMain.confirm"
+
+    boolean_panel_id: str = "MainWidget.MainWindow.DialogBoolean"
+    boolean_class: str = "DialogBoolean"
+    boolean_switch_btn_suffix: str = ".widgetMain.switchBtn"
+    boolean_unite_btn_suffix: str = ".widgetMain.UniteBtn"
+    boolean_sub_ab_btn_suffix: str = ".widgetMain.SubtractAFromBBtn"
+    boolean_sub_ba_btn_suffix: str = ".widgetMain.SubtractBFromABtn"
+    boolean_intersect_btn_suffix: str = ".widgetMain.IntersectBtn"
+    boolean_apply_btn_suffix: str = ".widgetMain.pb_apply"
+
+    cut_panel_id: str = "MainWidget.MainWindow.SectionCut"
+    cut_class: str = "Freecut::DialogSectioncutEctype"
+    cut_btn_x_suffix: str = ".widgetMain.transWdg.widgetLeft.bt_X"
+    cut_btn_y_suffix: str = ".widgetMain.transWdg.widgetLeft.bt_Y"
+    cut_btn_z_suffix: str = ".widgetMain.transWdg.widgetLeft.bt_Z"
+    cut_offset_x_suffix: str = ".le_cX"
+    cut_offset_y_suffix: str = ".le_cY"
+    cut_offset_z_suffix: str = ".le_cZ"
+    cut_angle_x_suffix: str = ".le_angleX"
+    cut_angle_y_suffix: str = ".le_angleY"
+    cut_angle_z_suffix: str = ".le_angleZ"
+    cut_reset_btn_suffix: str = ".widgetMain.transWdg.reset"
+    cut_apply_btn_suffix: str = ".widgetMain.transWdg.pb_ok"
+
+    # Support mode & Advanced Mode (Elegoo::DialogSupportParamInTabPrepare)
+    support_advanced_class: str = "Elegoo::DialogSupportParamInTabPrepare"
+    label_advanced_mode: str = "Advanced Mode"
+    label_support_confirm: str = "Confirm"
     label_generate_auto_support: str = "Generate Auto Support"
     label_delete_all_supports: str = "Delete All Supports"
     label_support_back: str = "Back"
+
+    # Edit Printer / Resin / Slice Parameters page (Start -> DeviceInfoWidget)
+    device_info_param_class: str = "VoxStart::DeviceInfo_Central_ParamWidget"
+    device_info_widget_class: str = "VoxStart::DeviceInfoWidget"
+    device_info_apply_btn_suffix: str = ".buttonApply"
+    device_info_cancel_btn_suffix: str = ".buttonCancel"
+    device_info_back_btn_suffix: str = ".buttonBack"
+
+    # Device tab (VoxNetManager)
+    net_manager_main_class: str = "VoxNetManager::MainWidget"
+    device_detail_class: str = "VoxNetManager::DeviceDetailWidget"
+
+    # Collision Detection labels inside Elegoo::WidgetCollisionCheck
+    label_start_detection: str = "Start Detection"
+    label_remove_collision: str = "Remove Collision"
 
     # Floating QQuickWidget toolbars on Prepare tab
     left_toolbar_id: str = "MainWidget.MainWindow.prepareFuncWidget"
@@ -134,4 +249,6 @@ class SatelLiteSelectors:
     )
 
 
-SELECTORS = SatelLiteSelectors()
+SELECTORS: Final[SatelLiteSelectors] = SatelLiteSelectors()
+
+__all__ = ["SATELLITE_SELECTOR_VERSION", "SELECTORS", "SatelLiteSelectors"]

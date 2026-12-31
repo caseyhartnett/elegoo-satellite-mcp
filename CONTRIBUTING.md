@@ -1,51 +1,54 @@
 # Contributing to `elegoo-satellite-mcp`
 
-Thank you for helping make **ELEGOO SatelLite** easier to automate and integrate with AI workflows!
+This guide covers local development setup, test and lint commands, and updating Windows UI Automation (UIA) selectors when ELEGOO SatelLite changes.
 
-## Local Development Setup
+## Local development setup
 
 Requirements:
-- Windows 10/11 (x64)
+
+- Windows 10 or Windows 11 (x64)
 - [`uv`](https://docs.astral.sh/uv/)
-- **ELEGOO SatelLite** (for live UIA probing/smoke tests)
-- *(Optional)* [**UVtools**](https://github.com/sn4k3/UVtools) (`UVtoolsCmd.exe`) for slice inspection/repair tests
+- **ELEGOO SatelLite** (required for live UIA probing and smoke tests)
+- *(Optional)* [UVtools](https://github.com/sn4k3/UVtools) (`UVtoolsCmd.exe`) for slice inspection and repair tests
+
+Clone the repository and install dependencies:
 
 ```powershell
-git clone https://github.com/<your-org>/elegoo-satellite-mcp.git
+git clone <repository-url>
 cd elegoo-satellite-mcp
 uv sync
 ```
 
-## Running Tests & Linting
+## Running tests and linting
 
-Offline unit + MCP `stdio` JSON-RPC framing tests (no SatelLite installation required):
+Run Ruff (which enforces lint rules, type annotations, and Google-style docstrings) and the offline unit and MCP `stdio` framing tests (no SatelLite installation required):
 
 ```powershell
 uv run ruff check src tests scripts
 uv run pytest -m "not live" -v
 ```
 
-Live end-to-end smoke test against an interactive Windows desktop with ELEGOO SatelLite installed:
+To run the end-to-end smoke test against an interactive Windows desktop with ELEGOO SatelLite installed:
 
 ```powershell
 uv run pytest -m live -v
 ```
 
-## Updating UIA Selectors for a New ELEGOO SatelLite Release
+## Updating UIA selectors for a new SatelLite release
 
-All Windows UI Automation (UIA) identifiers (`AutomationId`, `ClassName`, English labels, and toolbar ratios) live in a single file: `src/elegoo_satellite_mcp/uia/selectors.py`.
+All Windows UIA identifiers (`AutomationId`, `ClassName`, English labels, and toolbar ratios) live in `src/elegoo_satellite_mcp/uia/selectors.py`.
 
-When Elegoo ships a SatelLite update that renames or moves a widget:
+When an ELEGOO SatelLite update renames or moves a widget:
 
 1. Open ELEGOO SatelLite to the screen or panel you want to inspect.
-2. Run the read-only UIA probe utility (automatically scrubs Windows usernames, paths, and email addresses):
+2. Run the read-only UIA probe utility (it scrubs Windows usernames, user paths, and email addresses automatically):
    ```powershell
    uv run python scripts/probe_uia.py --output tmp/uia_snapshot.json
    uv run python scripts/probe_uia.py --filter-name Slice
    ```
 3. Compare the `automation_id`, `class_name`, and `name` fields against `src/elegoo_satellite_mcp/uia/selectors.py`.
-4. Add or update the unit test fixture in `tests/test_uia_parsers.py` (double-check that no personal paths or account names remain in any committed JSON fixture).
+4. Add or update the sanitized JSON fixture in `tests/fixtures/` and its corresponding parser test in `tests/test_uia_parsers.py`. Verify that no personal paths or account names remain in any committed fixture.
 
-## Licensing & Asset Policy
+## Licensing and asset policy
 
-This repository is MIT-licensed. **Never commit proprietary Elegoo binaries, DLLs, `.data` profiles, `.satsup` scripts, or copyrighted 3D models.** Keep test fixtures minimal and synthetic (like `tests/fixtures/sample_cube.stl`).
+This repository is MIT-licensed. **Never commit proprietary Elegoo binaries, DLLs, `.data` profiles, `.satsup` scripts, or copyrighted 3D models.** Keep test fixtures minimal and synthetic (such as `tests/fixtures/sample_cube.stl`).

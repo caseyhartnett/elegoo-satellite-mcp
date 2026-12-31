@@ -8,14 +8,15 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from PIL import ImageGrab
 
 from elegoo_satellite_mcp.config import AppConfig
+from elegoo_satellite_mcp.types import DialogInfo, WindowMeta
 
 # Known Qt / Win32 modal dialog classes owned by ELEGOO SatelLite
-KNOWN_MODAL_CLASSES: dict[str, str] = {
+KNOWN_MODAL_CLASSES: Final[dict[str, str]] = {
     "VoxMessageBox": "message_box",
     "DialogDeleteParts": "delete_confirm",
     "DialogVDTComplete": "export_complete",
@@ -23,17 +24,30 @@ KNOWN_MODAL_CLASSES: dict[str, str] = {
     "#32770": "file_dialog",
 }
 
-# Non-blocking floating tool panels opened from Prepare toolbar
-NON_BLOCKING_PANEL_CLASSES: frozenset[str] = frozenset(
+# Non-blocking floating tool panels opened from Prepare / Support toolbars
+NON_BLOCKING_PANEL_CLASSES: Final[frozenset[str]] = frozenset(
     {
         "DockWidgetBottomPlane",
         "Dialog2dNest",
+        "DockWidgetTranslationPart",
+        "DockWidgetRotatePart",
+        "DockWidgetScalePart",
+        "DockWidgetMirrorPart",
+        "DockWidgetDuplicatePart",
+        "DockWidgetMeasurement",
+        "DialogInfill",
+        "DockWidgetPerf",
+        "DialogAutoRepair",
+        "DialogWidgetLabeling",
+        "DialogBoolean",
+        "Freecut::DialogSectioncutEctype",
+        "Elegoo::DialogSupportParamInTabPrepare",
     }
 )
 
 
 def enable_per_monitor_dpi() -> None:
-    """Ensure physical-pixel BoundingRectangles on scaled Windows displays."""
+    """Enable per-monitor DPI awareness so UIA ``BoundingRectangle`` uses physical pixels."""
     if sys.platform != "win32":
         return
     try:
@@ -43,7 +57,14 @@ def enable_per_monitor_dpi() -> None:
 
 
 def get_process_image_name(pid: int) -> str:
-    """Query Win32 executable basename for a PID without third-party dependencies."""
+    """Query the Win32 executable basename for a PID without external dependencies.
+
+    Args:
+        pid: Windows process identifier.
+
+    Returns:
+        Executable basename (e.g., ``"ELEGOO SatelLite.exe"``), or ``""`` on failure.
+    """
     if sys.platform != "win32" or not pid:
         return ""
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -61,7 +82,15 @@ def get_process_image_name(pid: int) -> str:
 
 
 def is_process_elevated(pid: int | None = None) -> bool | None:
-    """Return True if process `pid` (or current process when None) runs elevated (Admin)."""
+    """Check whether a Windows process is running elevated (Administrator).
+
+    Args:
+        pid: Target process identifier, or ``None`` to check the current process.
+
+    Returns:
+        ``True`` if elevated, ``False`` if running as standard user, or ``None``
+        when elevation cannot be determined (including non-Windows platforms).
+    """
     if sys.platform != "win32":
         return None
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -104,7 +133,12 @@ def is_process_elevated(pid: int | None = None) -> bool | None:
 
 
 def is_interactive_desktop_accessible() -> bool:
-    """Return False when running inside Session 0 or an isolated sandbox desktop."""
+    """Check whether an interactive Windows desktop with visible windows is reachable.
+
+    Returns:
+        ``False`` on non-Windows platforms or when running in Session 0 / an
+        isolated sandbox desktop with zero visible top-level windows.
+    """
     if sys.platform != "win32":
         return False
     user32 = ctypes.windll.user32
@@ -121,13 +155,21 @@ def is_interactive_desktop_accessible() -> bool:
     return count[0] > 0
 
 
-def enumerate_satellite_hwnds() -> list[dict[str, Any]]:
-    """Fast kernel-level Win32 EnumWindows scan for ELEGOO SatelLite windows (avoids COM errors)."""
+def enumerate_satellite_hwnds() -> list[WindowMeta]:
+    """Scan visible top-level Win32 windows belonging to ELEGOO SatelLite.
+
+    Uses Win32 ``EnumWindows`` directly rather than UIA desktop enumeration to avoid
+    ``COMError`` exceptions when transient splash or tooltip windows close mid-scan.
+
+    Returns:
+        List of :class:`~elegoo_satellite_mcp.types.WindowMeta` entries for matching
+        visible windows.
+    """
     if sys.platform != "win32":
         return []
     user32 = ctypes.windll.user32
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    found: list[dict[str, Any]] = []
+    found: list[WindowMeta] = []
 
     def _cb(hwnd: int, _lp: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
@@ -171,8 +213,13 @@ def enumerate_satellite_hwnds() -> list[dict[str, Any]]:
     return found
 
 
-def find_main_window() -> tuple[Any | None, dict[str, Any] | None]:
-    """Return `(uia_control, win_meta)` for the primary ELEGOO SatelLite `WindowClass`."""
+def find_main_window() -> tuple[Any | None, WindowMeta | None]:
+    """Locate and bind the primary ELEGOO SatelLite ``WindowClass`` UIA control.
+
+    Returns:
+        Tuple of ``(uia_control, window_meta)``, or ``(None, None)`` if SatelLite
+        is not running or no window handle can be bound.
+    """
     import uiautomation as auto  # type: ignore[import-untyped]
 
     enable_per_monitor_dpi()
@@ -192,10 +239,23 @@ def find_main_window() -> tuple[Any | None, dict[str, Any] | None]:
     return None, None
 
 
-def inspect_open_dialogs(main_win: Any, pid: int) -> list[dict[str, Any]]:
-    """Detect blocking Qt child modal dialogs (`VoxMessageBox`, `DialogVDTComplete`, etc.) & `#32770`."""
+def inspect_open_dialogs(main_win: Any, pid: int) -> list[DialogInfo]:
+    """Detect blocking Win32 and Qt child modal dialogs owned by ELEGOO SatelLite.
 
-    dialogs: list[dict[str, Any]] = []
+    Checks both top-level Win32 dialogs (such as ``#32770`` Open/Save dialogs) and
+    Qt depth-1 ``WindowControl`` children mounted inside ``WindowClass``
+    (``VoxMessageBox``, ``DialogVDTComplete``, ``CustomInfoDialog``). Non-blocking
+    floating Prepare tool panels are ignored.
+
+    Args:
+        main_win: Live UIA control for SatelLite's main window.
+        pid: Process ID of the running SatelLite instance.
+
+    Returns:
+        List of :class:`~elegoo_satellite_mcp.types.DialogInfo` summaries for each
+        blocking modal dialog currently open.
+    """
+    dialogs: list[DialogInfo] = []
 
     # 1. Top-level modal dialogs owned by same PID (e.g. Win32 #32770 File Open / Save As).
     # Ignore Qt5152QWindow* internal backing/tooltip/drop-shadow HWNDs.
@@ -244,7 +304,15 @@ def inspect_open_dialogs(main_win: Any, pid: int) -> list[dict[str, Any]]:
 
 
 def check_uipi_mismatch(target_pid: int) -> str | None:
-    """Return an actionable warning string if SatelLite runs elevated while MCP runs standard."""
+    """Detect Windows UIPI privilege mismatch between SatelLite and the MCP process.
+
+    Args:
+        target_pid: Process ID of ELEGOO SatelLite.
+
+    Returns:
+        Actionable warning string if SatelLite is elevated while the MCP server runs
+        as a standard user, otherwise ``None``.
+    """
     self_elev = is_process_elevated(None)
     sat_elev = is_process_elevated(target_pid)
     if sat_elev is True and self_elev is False:
@@ -257,7 +325,11 @@ def check_uipi_mismatch(target_pid: int) -> str | None:
 
 
 def ensure_restored(hwnd: int) -> None:
-    """Restore window if minimized so Qt updates layout and dock controls."""
+    """Restore a minimized Win32 window so Qt updates layout and dock UIA controls.
+
+    Args:
+        hwnd: Win32 window handle.
+    """
     if sys.platform != "win32" or not hwnd:
         return
     user32 = ctypes.windll.user32
@@ -273,7 +345,21 @@ def launch_satellite_process(
     file_path: str | None = None,
     wait_ready_s: float = 35.0,
 ) -> dict[str, Any]:
-    """Launch ELEGOO SatelLite via ShellExecuteW (safe from parent Job Object teardown)."""
+    """Launch ELEGOO SatelLite via ``ShellExecuteW`` and wait until its ribbon UI loads.
+
+    If SatelLite is already running, returns its existing PID, HWND, and open dialogs
+    without spawning a duplicate process. Using ``ShellExecuteW`` decouples SatelLite
+    from parent Job Object teardown when the MCP host exits.
+
+    Args:
+        config: Application configuration with resolved ``satellite_exe``.
+        file_path: Optional `.stl`, `.3mf`, or `.elesat` file to open on startup.
+        wait_ready_s: Maximum seconds to wait for ``VoxRibbonBar`` to appear.
+
+    Returns:
+        Result dictionary containing ``ok``, ``already_running``, ``pid``, ``hwnd``,
+        and any open startup ``dialogs``.
+    """
     if sys.platform != "win32":
         return {"ok": False, "error": "Launching ELEGOO SatelLite requires Windows."}
 
@@ -327,7 +413,16 @@ def launch_satellite_process(
 
 
 def capture_window_screenshot(config: AppConfig, output_path: str | None = None) -> dict[str, Any]:
-    """Capture the ELEGOO SatelLite main window to a PNG file."""
+    """Capture the ELEGOO SatelLite main window to a PNG image file.
+
+    Args:
+        config: Application configuration providing the default ``screenshot_dir``.
+        output_path: Optional destination PNG path. When omitted, saves a timestamped
+            PNG inside ``config.screenshot_dir``.
+
+    Returns:
+        Result dictionary with ``ok``, ``image_path``, dimensions, and ``size_bytes``.
+    """
     ctrl, meta = find_main_window()
     if ctrl is None or meta is None:
         return {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
@@ -369,6 +464,7 @@ def capture_window_screenshot(config: AppConfig, output_path: str | None = None)
 
 
 def _collect_dialog_buttons_safe(hwnd: int) -> list[str]:
+    """Safely collect visible button labels from a top-level dialog HWND."""
     import uiautomation as auto  # type: ignore[import-untyped]
 
     buttons: list[str] = []
@@ -389,6 +485,7 @@ def _scan_dialog_summary(
     labels: list[str],
     depth: int,
 ) -> None:
+    """Recursively collect button names and dialog body text up to depth 8."""
     if depth > 8:
         return
     try:
@@ -409,3 +506,20 @@ def _scan_dialog_summary(
             _scan_dialog_summary(child, buttons=buttons, labels=labels, depth=depth + 1)
     except Exception:
         return
+
+
+__all__ = [
+    "KNOWN_MODAL_CLASSES",
+    "NON_BLOCKING_PANEL_CLASSES",
+    "capture_window_screenshot",
+    "check_uipi_mismatch",
+    "enable_per_monitor_dpi",
+    "ensure_restored",
+    "enumerate_satellite_hwnds",
+    "find_main_window",
+    "get_process_image_name",
+    "inspect_open_dialogs",
+    "is_interactive_desktop_accessible",
+    "is_process_elevated",
+    "launch_satellite_process",
+]

@@ -3,20 +3,47 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from collections.abc import Mapping
+from typing import Final
 
-ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-KV_COLON_RE = re.compile(r"^\s*([A-Za-z0-9_./ ()\-]+?)\s*:\s*(.*?)\s*$")
-KV_EQUALS_RE = re.compile(r"^\s*([A-Za-z0-9_./ ()\-]+?)\s*=\s*(.*?)\s*$")
-LAYER_NUM_RE = re.compile(r"\b(?:layer|index)\s*#?\s*(\d+)\b", re.IGNORECASE)
+from elegoo_satellite_mcp.types import (
+    IssueBucket,
+    ScalarValue,
+    SliceIssueEntry,
+    SliceIssuesResult,
+    SlicePropertiesResult,
+)
+
+ANSI_ESCAPE_RE: Final[re.Pattern[str]] = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+KV_COLON_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([A-Za-z0-9_./ ()\-]+?)\s*:\s*(.*?)\s*$")
+KV_EQUALS_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([A-Za-z0-9_./ ()\-]+?)\s*=\s*(.*?)\s*$")
+LAYER_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:layer|index)\s*#?\s*(\d+)\b", re.IGNORECASE)
 
 
 def strip_ansi(text: str) -> str:
+    """Remove ANSI terminal escape sequences from CLI output.
+
+    Args:
+        text: Raw stdout or stderr string captured from ``UVtoolsCmd``.
+
+    Returns:
+        Text with all ANSI control sequences stripped.
+    """
     return ANSI_ESCAPE_RE.sub("", text or "")
 
 
-def coerce_scalar(raw: str) -> Any:
-    """Convert numeric/boolean strings to native JSON types while preserving units when mixed."""
+def coerce_scalar(raw: str) -> ScalarValue:
+    """Convert numeric and boolean strings to native JSON-compatible scalar types.
+
+    Values with mixed text and units (e.g. ``"13h46m"`` or ``"24.5 mm2"``) are
+    preserved as strings.
+
+    Args:
+        raw: Unparsed scalar text from a key-value line.
+
+    Returns:
+        ``bool``, ``int``, ``float``, or stripped ``str``.
+    """
     val = raw.strip()
     if val.lower() == "true":
         return True
@@ -35,10 +62,22 @@ def coerce_scalar(raw: str) -> Any:
     return val
 
 
-def parse_print_properties(stdout: str) -> dict[str, Any]:
-    """Parse `UVtoolsCmd print-properties` plain-text output into structured metadata."""
+def parse_print_properties(stdout: str) -> SlicePropertiesResult:
+    """Parse ``UVtoolsCmd print-properties`` plain-text output into structured metadata.
+
+    Also expands inline comma-separated ``Header:`` attributes into ``Header.<Key>``
+    entries and projects commonly queried print parameters into a normalized
+    snake_case ``summary`` mapping.
+
+    Args:
+        stdout: Captured stdout from ``UVtoolsCmd print-properties``.
+
+    Returns:
+        :class:`~elegoo_satellite_mcp.types.SlicePropertiesResult` containing
+        normalized ``summary`` values, raw ``properties``, and any unparsed lines.
+    """
     cleaned = strip_ansi(stdout)
-    properties: dict[str, Any] = {}
+    properties: dict[str, ScalarValue] = {}
     unparsed_lines: list[str] = []
 
     for raw_line in cleaned.splitlines():
@@ -102,10 +141,21 @@ def parse_print_properties(stdout: str) -> dict[str, Any]:
     }
 
 
-def parse_print_issues(stdout: str) -> dict[str, Any]:
-    """Parse `UVtoolsCmd print-issues` plain-text report into issue categories & layer lists."""
+def parse_print_issues(stdout: str) -> SliceIssuesResult:
+    """Parse ``UVtoolsCmd print-issues`` plain-text output into categorized layer issues.
+
+    Per-category issue lists are capped at 100 entries so dense 16K slice reports
+    remain compact for MCP clients.
+
+    Args:
+        stdout: Captured stdout from ``UVtoolsCmd print-issues``.
+
+    Returns:
+        :class:`~elegoo_satellite_mcp.types.SliceIssuesResult` with total counts,
+        per-category breakdowns, layer numbers when detected, and a raw line preview.
+    """
     cleaned = strip_ansi(stdout)
-    categories: dict[str, list[dict[str, Any]]] = {
+    categories: dict[IssueBucket, list[SliceIssueEntry]] = {
         "islands": [],
         "suction_cups": [],
         "resin_traps": [],
@@ -115,7 +165,7 @@ def parse_print_issues(stdout: str) -> dict[str, Any]:
         "other": [],
     }
 
-    current_bucket = "other"
+    current_bucket: IssueBucket = "other"
     raw_entries: list[str] = []
 
     for raw_line in cleaned.splitlines():
@@ -138,18 +188,20 @@ def parse_print_issues(stdout: str) -> dict[str, Any]:
             raw_entries.append(line)
             continue
 
-        bucket = matched_bucket or current_bucket
+        bucket: IssueBucket = matched_bucket or current_bucket
         layer_match = LAYER_NUM_RE.search(line)
-        entry: dict[str, Any] = {"detail": line}
+        entry: SliceIssueEntry = {"detail": line}
         if layer_match:
             entry["layer"] = int(layer_match.group(1))
         categories[bucket].append(entry)
         raw_entries.append(line)
 
-    counts = {k: len(v) for k, v in categories.items()}
+    counts: dict[IssueBucket, int] = {k: len(v) for k, v in categories.items()}
     total = sum(counts.values())
     # Cap verbose per-category lists so huge 16K reports don't blow up LLM context windows
-    capped_categories = {k: v[:100] for k, v in categories.items() if v}
+    capped_categories: dict[IssueBucket, list[SliceIssueEntry]] = {
+        k: v[:100] for k, v in categories.items() if v
+    }
 
     return {
         "has_issues": total > 0,
@@ -160,7 +212,8 @@ def parse_print_issues(stdout: str) -> dict[str, Any]:
     }
 
 
-def _classify_issue_bucket(low_line: str) -> str | None:
+def _classify_issue_bucket(low_line: str) -> IssueBucket | None:
+    """Map a lowercased issue line or section header to its canonical issue bucket."""
     if "island" in low_line:
         return "islands"
     if "suction" in low_line:
@@ -176,7 +229,8 @@ def _classify_issue_bucket(low_line: str) -> str | None:
     return None
 
 
-def _pick(mapping: dict[str, Any], *keys: str) -> Any:
+def _pick(mapping: Mapping[str, ScalarValue], *keys: str) -> ScalarValue | None:
+    """Return the first matching key's value from ``mapping`` (case-insensitive fallback)."""
     lower_map = {k.lower(): v for k, v in mapping.items()}
     for k in keys:
         if k in mapping:
@@ -184,3 +238,15 @@ def _pick(mapping: dict[str, Any], *keys: str) -> Any:
         if k.lower() in lower_map:
             return lower_map[k.lower()]
     return None
+
+
+__all__ = [
+    "ANSI_ESCAPE_RE",
+    "KV_COLON_RE",
+    "KV_EQUALS_RE",
+    "LAYER_NUM_RE",
+    "coerce_scalar",
+    "parse_print_issues",
+    "parse_print_properties",
+    "strip_ansi",
+]

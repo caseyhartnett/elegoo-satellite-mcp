@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from elegoo_satellite_mcp.profiles.reader import list_local_profiles, parse_material_data_file
 
@@ -16,7 +17,8 @@ def _make_sample_data(
     exposure_s: float = 1.4,
     bottom_exposure_s: float = 26.0,
     thickness_mm: float = 0.0500000007,
-) -> dict:
+) -> dict[str, Any]:
+    """Build a minimal synthetic VoxelDance `.data` JSON payload for testing."""
     return {
         "platitem": {
             "name": "",

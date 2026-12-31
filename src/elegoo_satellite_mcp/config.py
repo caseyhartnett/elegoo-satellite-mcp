@@ -33,13 +33,13 @@ LANGUAGE_INDEX_MAP: Final[dict[str, str]] = {
 
 @dataclass(frozen=True)
 class AppConfig:
-    """Resolved local configuration and binary paths for the MCP server.
+    r"""Resolved local configuration and binary paths for the MCP server.
 
     Attributes:
         satellite_exe: Path to ``ELEGOO SatelLite.exe``, or ``None`` if not found.
         satellite_install_dir: Installation root directory containing SatelLite
             resources, derived from ``satellite_exe.parent``.
-        satellite_appdata_dir: User ``%APPDATA%\\ELEGOO SatelLite`` directory
+        satellite_appdata_dir: User ``%APPDATA%\ELEGOO SatelLite`` directory
             containing user profiles and ``local.ini``, or ``None`` if missing.
         uvtools_cmd: Path to ``UVtoolsCmd.exe``, or ``None`` if UVtools is not installed.
         screenshot_dir: Default directory for saving ``satellite_screenshot`` captures.
@@ -136,7 +136,7 @@ def resolve_satellite_exe() -> Path | None:
 
 
 def resolve_satellite_appdata() -> Path | None:
-    """Locate the ``%APPDATA%\\ELEGOO SatelLite`` user configuration directory.
+    r"""Locate the ``%APPDATA%\ELEGOO SatelLite`` user configuration directory.
 
     Returns:
         Path to the SatelLite AppData directory, or ``None`` if not found.
@@ -184,7 +184,7 @@ def resolve_uvtools_cmd() -> Path | None:
 
 
 def read_satellite_language_setting(appdata_dir: Path | None) -> LanguageSetting:
-    """Read ``local.ini`` in ``%APPDATA%\\ELEGOO SatelLite`` to detect configured UI language.
+    r"""Read ``local.ini`` in ``%APPDATA%\ELEGOO SatelLite`` to detect configured UI language.
 
     Args:
         appdata_dir: SatelLite user AppData directory, or ``None``.

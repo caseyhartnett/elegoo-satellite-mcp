@@ -26,7 +26,33 @@ PartAction: TypeAlias = Literal["select", "delete", "duplicate", "rename", "clea
 """Supported operations on items in SatelLite's Part List tree."""
 
 CavityCheckType: TypeAlias = Literal["Manual", "Auto"]
-"""Supported check modes in SatelLite's Cavity Check panel."""
+"""Supported check modes in SatelLite's Cavity Check and Collision Detection panels."""
+
+TransformMode: TypeAlias = Literal["move", "rotate", "scale", "mirror"]
+"""Supported transform tool panels on SatelLite's left Prepare toolbar."""
+
+ModelsScope: TypeAlias = Literal["all", "selected"]
+"""Model selection scope used by Arrange and Cut panels."""
+
+BooleanOperation: TypeAlias = Literal[
+    "unite",
+    "subtract_a_from_b",
+    "subtract_b_from_a",
+    "intersect",
+]
+"""Supported boolean operations in SatelLite's Boolean Operation panel."""
+
+MergeSplitAction: TypeAlias = Literal["merge", "split"]
+"""Supported mesh combine/separate actions on SatelLite's top Prepare toolbar."""
+
+LabelAlignment: TypeAlias = Literal["left", "center", "right"]
+"""Horizontal text alignment options in SatelLite's Label Part panel."""
+
+LabelDirection: TypeAlias = Literal["Inside", "Outside"]
+"""Emboss/engrave direction options in SatelLite's Label Part panel."""
+
+MeasureType: TypeAlias = Literal["Point to Point", "Point to Build Plate"]
+"""Supported measurement modes in SatelLite's Measures panel."""
 
 ScalarValue: TypeAlias = bool | int | float | str
 """Coerced scalar value parsed from UVtools plain-text key-value output."""
@@ -260,14 +286,20 @@ class UVtoolsCommandResult(TypedDict):
 
 
 __all__ = [
+    "BooleanOperation",
     "CavityCheckState",
     "CavityCheckType",
     "CavityEntry",
     "DialogInfo",
     "ImportPlacement",
     "IssueBucket",
+    "LabelAlignment",
+    "LabelDirection",
     "LanguageSetting",
     "MaterialProfile",
+    "MeasureType",
+    "MergeSplitAction",
+    "ModelsScope",
     "PartAction",
     "PixelSizeUm",
     "PlateParts",
@@ -281,6 +313,7 @@ __all__ = [
     "SliceIssueEntry",
     "SliceIssuesResult",
     "SlicePropertiesResult",
+    "TransformMode",
     "UIAControlNode",
     "UVtoolsCommandResult",
     "WindowMeta",
