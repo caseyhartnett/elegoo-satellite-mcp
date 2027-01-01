@@ -204,6 +204,78 @@ MESSAGE_KEY_REGISTRY: Final[dict[str, tuple[tuple[tuple[str, str], ...], tuple[s
         (("DialogSlicing", "Save Slice File"), ("CmdExportSlice", "Save Slice File")),
         ("Save Slice File",),
     ),
+    "label_remote_printing": (
+        (("DialogSlicing", "Remote Printing"), ("DialogExportSlices", "Network Sending")),
+        ("Remote printing", "Remote Printing"),
+    ),
+    "remote_device_list": (
+        (("VoxNetManage", "Device List"),),
+        ("Device List",),
+    ),
+    "remote_lan_devices": (
+        (("VoxNetManage", "LAN Device List"),),
+        ("LAN devices",),
+    ),
+    "remote_wan_devices": (
+        (("VoxNetManage", "WAN Device List"),),
+        ("WAN devices",),
+    ),
+    "remote_print_now": (
+        (("VoxNetManage", "Print Directly"), ("VoxCommons", "Print Now")),
+        ("Print now", "Print Now"),
+    ),
+    "remote_send_file_only": (
+        (("VoxNetManage", "Only Send File"),),
+        ("Send file only",),
+    ),
+    "remote_send_to_print": (
+        (("VoxNetManage", "Send Print"),),
+        ("Send to print",),
+    ),
+    "remote_send_success": (
+        (
+            ("VoxNetManage", "Send File Successfully"),
+            ("VoxNetManage", "Send Successfully"),
+            ("VoxNetManage", "File Transfer Successful"),
+        ),
+        ("File sent successfully", "Sent successfully", "File Transfer Completed"),
+    ),
+    "remote_send_failed": (
+        (
+            ("VoxNetManage", "Send File Failed"),
+            ("VoxNetManage", "Send Failed"),
+            ("VoxNetManage", "File Transfer Failed"),
+        ),
+        ("Failed to send file", "Failed to send", "File Transfer Failed"),
+    ),
+    "remote_device_busy": (
+        (
+            ("VoxNetManage", "The device is busy."),
+            ("DialogExportSlices", "The following printing is in a non idle state and cannot send files:"),
+        ),
+        ("The Device is Busy", "The following printing is in a non idle state and cannot send files:"),
+    ),
+    "remote_overwrite_prompt": (
+        (
+            ("VoxNetManage", "Whether to overwrite a file with the same name in the root directory of the device?"),
+            ("VoxNetManage", "File exists."),
+            ("VoxNetManage", "The printer already contains a file named %1. Do you want to overwrite it?"),
+        ),
+        (
+            "Overwrite file with the same name in the device root directory?",
+            "The printer already contains a file named",
+            "Overwrite it?",
+        ),
+    ),
+    "remote_prep_prompt": (
+        (
+            (
+                "VoxNetManage",
+                "Please check the preparation work before printing to ensure that the state of the build board and release film meet the printing conditions, otherwise there is a risk of printing failure!Please click on Print Now to start the printing task.",
+            ),
+        ),
+        ("Check the preparations before printing", "Print Now"),
+    ),
     "label_estimated_print_time": (
         (("SliceGui", "Estimated print time :"),),
         ("Estimated Print Time:", "Estimated Print Time"),
@@ -571,6 +643,7 @@ BUTTON_CANONICAL_KEYS: Final[dict[str, str]] = {
     "ok": "btn_ok",
     "cancel": "btn_cancel",
     "confirm": "btn_confirm",
+    "print now": "remote_print_now",
 }
 
 

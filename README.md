@@ -80,7 +80,7 @@ If you installed the package globally with `uv tool install .` (or once publishe
 }
 ```
 
-## Available tools (39)
+## Available tools (41)
 
 ### Layer 1A: Read-only inspection and diagnostics
 
@@ -90,6 +90,7 @@ If you installed the package globally with `uv tool install .` (or once publishe
 | `satellite_status` | Report whether SatelLite is running, along with PID/HWND, active tab (`Start`, `Prepare`, `Preview`, `Device`), project title, and open modal dialogs. |
 | `satellite_plate_state` | Return a JSON snapshot of the active printer, resin, dropdown options, build plate size, loaded parts, volume, weight, layers, time, price, support presets, and cavity list. |
 | `satellite_list_profiles` | Search local user and built-in VoxelDance `.data` resin and printer profiles offline (exposure, lift/retract, layer height, resolution). |
+| `satellite_list_devices` | List configured LAN printers offline from SatelLite's `DeviceData/devices.json` (name, model, serial number, IP, and table row order). |
 | `satellite_device_details` | Read printer metadata and UV LED / resin tank temperatures when SatelLite's **Device Details** view is open. |
 | `satellite_ui_dump` | Dump live UIA controls with text and `ControlTypeName` filters for diagnostics. |
 | `satellite_screenshot` | Capture the SatelLite window to a PNG file to inspect 3D orientation or support placement. |
@@ -124,6 +125,7 @@ If you installed the package globally with `uv tool install .` (or once publishe
 | `satellite_apply_supports` | Open the Support module, select an EVO, Tree, or custom `.satsup` preset, and run **Generate Auto Support**. |
 | `satellite_slice` | Trigger **Slice**, wait for the **Preview** tab to finish loading, and return post-slice telemetry. |
 | `satellite_export` | Export `.goo` or `.ctb` files via **Save Slice File** and close `DialogVDTComplete` automatically. |
+| `satellite_remote_print` | Open **Remote printing** (`ManageDeviceDialog`), select a LAN or WAN printer by name/model/SN/IP/index, choose **Print now** or **Send file only**, and click **Send to print** (or dry-run with `send=False`). |
 | `satellite_save_project` | Save the current project as an `.elesat` file. |
 
 ### Layer 2: UVtools CLI (`UVtoolsCmd`, optional)

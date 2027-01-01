@@ -12,6 +12,7 @@ from elegoo_satellite_mcp.uia.state import (
     parse_measure_tree,
     parse_plate_state_tree,
     parse_preferences_page_tree,
+    parse_remote_print_dialog_tree,
     parse_repair_report_tree,
     parse_resin_calibration_tree,
     parse_slice_settings_tree,
@@ -592,3 +593,101 @@ def test_parse_preferences_pages_and_resin_calibration_trees() -> None:
         "area_count": 4,
         "available_area_counts": [4],
     }
+
+
+def test_parse_remote_print_dialog_tree() -> None:
+    base = (
+        "MainWidget.MainWindow.ManageDeviceDialog.manageDeviceWidget."
+        "ManageDeviceStackedWidget.DeviceInfoWidget.frameBorder"
+    )
+    remote_tree = {
+        "control_type": "WindowControl",
+        "class_name": "VoxNetManager::ManageDeviceDialog",
+        "automation_id": "MainWidget.MainWindow.ManageDeviceDialog",
+        "children": [
+            {
+                "control_type": "CheckBoxControl",
+                "class_name": "ElegooPushButton",
+                "automation_id": f"{base}.ModelBtnHWidget.ModelBtnWidget.LanModeBtn",
+                "name": "LAN devices",
+                "toggle_state": 1,
+            },
+            {
+                "control_type": "CheckBoxControl",
+                "class_name": "ElegooPushButton",
+                "automation_id": f"{base}.ModelBtnHWidget.ModelBtnWidget.WanModeBtn",
+                "name": "WAN devices",
+                "toggle_state": 0,
+            },
+            {
+                "control_type": "CheckBoxControl",
+                "class_name": "QCheckBox",
+                "automation_id": f"{base}.OptionWidget.AllCheckBox",
+                "toggle_state": 1,
+            },
+            {
+                "control_type": "ButtonControl",
+                "class_name": "ElegooPushButton",
+                "automation_id": f"{base}.OptionWidget.DelBtn",
+                "is_enabled": True,
+            },
+            {
+                "control_type": "EditControl",
+                "class_name": "QLineEdit",
+                "automation_id": (
+                    f"{base}.OptionWidget.widgetWrap.widgetSearch."
+                    "widgetMainElegooWidgetSearch.m_lineEditSearch"
+                ),
+                "value": "Resin One",
+            },
+            {
+                "control_type": "TableControl",
+                "class_name": "VoxNetManager::DeviceListTableView",
+                "children": [
+                    {"control_type": "HeaderControl", "name": "2", "rect": [1170, 561, 1288, 621]},
+                    {"control_type": "DataItemControl", "rect": [1140, 621, 1170, 693]},
+                    {"control_type": "DataItemControl", "rect": [1170, 621, 1288, 693]},
+                    {"control_type": "DataItemControl", "rect": [1140, 693, 1170, 765]},
+                    {"control_type": "DataItemControl", "rect": [1170, 693, 1288, 765]},
+                ],
+            },
+            {
+                "control_type": "RadioButtonControl",
+                "class_name": "QRadioButton",
+                "automation_id": f"{base}.AddDeviceWidget.PrintRBtn",
+                "name": "Print now",
+                "is_selected": False,
+            },
+            {
+                "control_type": "RadioButtonControl",
+                "class_name": "QRadioButton",
+                "automation_id": f"{base}.AddDeviceWidget.SendFileRBtn",
+                "name": "Send file only",
+                "is_selected": True,
+            },
+            {
+                "control_type": "ButtonControl",
+                "class_name": "ElegooPushButton",
+                "automation_id": f"{base}.AddDeviceWidget.SendFileBtn",
+                "name": "Send to print",
+                "is_enabled": True,
+            },
+        ],
+    }
+
+    parsed = parse_remote_print_dialog_tree(remote_tree)
+    assert parsed == {
+        "open": True,
+        "network_mode": "lan",
+        "print_mode": "send_only",
+        "search_query": "Resin One",
+        "visible_row_count": 2,
+        "all_selected": True,
+        "selection_active": True,
+        "send_enabled": True,
+        "send_button_label": "Send to print",
+    }
+
+    closed = parse_remote_print_dialog_tree({"control_type": "WindowControl", "class_name": "WindowClass"})
+    assert closed["open"] is False
+    assert closed["visible_row_count"] == 0

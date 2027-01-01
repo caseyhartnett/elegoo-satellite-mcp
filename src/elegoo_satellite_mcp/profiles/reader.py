@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from elegoo_satellite_mcp.types import (
+    DeviceListResult,
     MaterialProfile,
+    NetworkDevice,
     ProfileListResult,
     ProfileOrigin,
     ProfileSourceFilter,
@@ -181,6 +183,96 @@ def list_local_profiles(
     }
 
 
+def list_local_devices(
+    *,
+    appdata_dir: Path | None,
+    query: str = "",
+) -> DeviceListResult:
+    """Read configured LAN printers from SatelLite's ``DeviceData/devices.json`` offline.
+
+    Preserves SatelLite's ``deviceOrder`` so each entry's ``row_index`` aligns with
+    the row position displayed in ``VoxNetManager::DeviceListTableView``.
+
+    Args:
+        appdata_dir: SatelLite user AppData directory, or ``None`` if unavailable.
+        query: Optional case-insensitive substring matched against device name,
+            model, brand, serial number, IP address, or device ID.
+
+    Returns:
+        :class:`~elegoo_satellite_mcp.types.DeviceListResult` with matching devices.
+    """
+    if not appdata_dir:
+        return {"devices_file": None, "device_count": 0, "devices": []}
+
+    devices_path = appdata_dir / "DeviceData" / "devices.json"
+    try:
+        if not devices_path.is_file():
+            return {"devices_file": None, "device_count": 0, "devices": []}
+        raw = json.loads(devices_path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return {"devices_file": str(devices_path), "device_count": 0, "devices": []}
+
+    if not isinstance(raw, dict):
+        return {"devices_file": str(devices_path), "device_count": 0, "devices": []}
+
+    raw_devices = raw.get("devices")
+    if not isinstance(raw_devices, dict):
+        return {"devices_file": str(devices_path), "device_count": 0, "devices": []}
+
+    raw_order = raw.get("deviceOrder")
+    ordered_sns: list[str] = []
+    seen: set[str] = set()
+    if isinstance(raw_order, list):
+        for sn in raw_order:
+            sn_str = str(sn).strip()
+            if sn_str and sn_str in raw_devices and sn_str not in seen:
+                ordered_sns.append(sn_str)
+                seen.add(sn_str)
+    for sn in raw_devices:
+        sn_str = str(sn).strip()
+        if sn_str and sn_str not in seen:
+            ordered_sns.append(sn_str)
+            seen.add(sn_str)
+
+    all_devices: list[NetworkDevice] = []
+    for row_index, sn in enumerate(ordered_sns):
+        entry = raw_devices.get(sn)
+        if not isinstance(entry, dict):
+            continue
+        all_devices.append(
+            {
+                "row_index": row_index,
+                "serial_number": sn,
+                "name": str(entry.get("Name") or "").strip(),
+                "brand": str(entry.get("BrandName") or "").strip(),
+                "model": str(entry.get("MachineName") or "").strip(),
+                "ip": str(entry.get("MainboardIP") or "").strip(),
+                "device_id": str(entry.get("Id") or "").strip(),
+            }
+        )
+
+    needle = query.strip().lower()
+    if needle:
+        filtered = [
+            dev
+            for dev in all_devices
+            if needle in dev["name"].lower()
+            or needle in dev["model"].lower()
+            or needle in dev["brand"].lower()
+            or needle in dev["serial_number"].lower()
+            or needle in dev["ip"].lower()
+            or needle in dev["device_id"].lower()
+        ]
+    else:
+        filtered = all_devices
+
+    return {
+        "devices_file": str(devices_path),
+        "device_count": len(filtered),
+        "devices": filtered,
+    }
+
+
 def _round_opt(val: Any, ndigits: int) -> float | None:
     """Round a numeric JSON field to ``ndigits`` decimal places, or return ``None``."""
     if isinstance(val, (int, float)) and not isinstance(val, bool):
@@ -194,4 +286,4 @@ def _sum_opt(a: Any, b: Any) -> float | None:
     return round(sum(nums), 3) if nums else None
 
 
-__all__ = ["list_local_profiles", "parse_material_data_file"]
+__all__ = ["list_local_devices", "list_local_profiles", "parse_material_data_file"]

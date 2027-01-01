@@ -224,6 +224,31 @@ class SatelLiteSelectors:
         "SettingsWidget.widgetButtons.SaveSliceFileBtn"
     )
     save_slice_btn_label: str = "Save Slice File"
+    remote_print_btn_id: str = (
+        "MainWidget.MainWindow.SliceOperationDock.SliceOperationDock."
+        "DIALOGSCROLLAREA.qt_scrollarea_viewport.ScrollViewportDock."
+        "SettingsWidget.widgetButtons.NetworkSendingBtn"
+    )
+    remote_print_btn_suffix: str = ".widgetButtons.NetworkSendingBtn"
+    remote_print_tips_suffix: str = ".widgetButtons.LabelNetWorkSendingTips"
+    remote_print_btn_label: str = "Remote printing"
+
+    # Remote Printing device selection modal (VoxNetManager::ManageDeviceDialog)
+    remote_print_dialog_id: str = "MainWidget.MainWindow.ManageDeviceDialog"
+    remote_print_dialog_class: str = "VoxNetManager::ManageDeviceDialog"
+    remote_print_refresh_btn_suffix: str = ".DeviceInfoWidgetBarWidget.RefreshBtn"
+    remote_print_close_btn_suffix: str = ".DeviceInfoWidgetBarWidget.CloseBtn"
+    remote_print_lan_btn_suffix: str = ".ModelBtnWidget.LanModeBtn"
+    remote_print_wan_btn_suffix: str = ".ModelBtnWidget.WanModeBtn"
+    remote_print_all_chk_suffix: str = ".OptionWidget.AllCheckBox"
+    remote_print_del_btn_suffix: str = ".OptionWidget.DelBtn"
+    remote_print_search_edit_suffix: str = ".widgetMainElegooWidgetSearch.m_lineEditSearch"
+    remote_print_search_clear_suffix: str = ".widgetMainElegooWidgetSearch.pushButtonRight"
+    remote_print_table_class: str = "VoxNetManager::DeviceListTableView"
+    remote_print_table_suffix: str = ".DeviceDisplayModelStackedWidget.DeviceListTableView"
+    remote_print_print_now_suffix: str = ".AddDeviceWidget.PrintRBtn"
+    remote_print_send_only_suffix: str = ".AddDeviceWidget.SendFileRBtn"
+    remote_print_send_btn_suffix: str = ".AddDeviceWidget.SendFileBtn"
 
     # Modal dialogs
     export_complete_dialog_id: str = "MainWidget.MainWindow.DlgVDTComplete"

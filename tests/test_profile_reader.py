@@ -6,7 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from elegoo_satellite_mcp.profiles.reader import list_local_profiles, parse_material_data_file
+from elegoo_satellite_mcp.profiles.reader import (
+    list_local_devices,
+    list_local_profiles,
+    parse_material_data_file,
+)
 
 
 def _make_sample_data(
@@ -105,3 +109,51 @@ def test_backup_files_skipped_and_user_overrides_builtin(tmp_path: Path) -> None
     assert res["matched_count"] == 1
     assert res["profiles"][0]["source"] == "user"
     assert res["profiles"][0]["exposure_s"] == 2.1
+
+
+def test_list_local_devices_preserves_order_and_filters(tmp_path: Path) -> None:
+    appdata_dir = tmp_path / "appdata"
+    dev_dir = appdata_dir / "DeviceData"
+    dev_dir.mkdir(parents=True)
+    (dev_dir / "devices.json").write_text(
+        json.dumps(
+            {
+                "deviceOrder": ["sn_second", "sn_first"],
+                "devices": {
+                    "sn_first": {
+                        "BrandName": "ELEGOO",
+                        "Id": "id-1",
+                        "MachineName": "Mars 5 Ultra",
+                        "MainboardIP": "192.0.2.20",
+                        "Name": "Desk Mars",
+                    },
+                    "sn_second": {
+                        "BrandName": "ELEGOO",
+                        "Id": "id-2",
+                        "MachineName": "Saturn 4 Ultra 16K",
+                        "MainboardIP": "192.0.2.10",
+                        "Name": "Resin One",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    all_res = list_local_devices(appdata_dir=appdata_dir)
+    assert all_res["device_count"] == 2
+    assert [d["serial_number"] for d in all_res["devices"]] == ["sn_second", "sn_first"]
+    assert all_res["devices"][0]["row_index"] == 0
+    assert all_res["devices"][0]["name"] == "Resin One"
+    assert all_res["devices"][1]["row_index"] == 1
+    assert all_res["devices"][1]["model"] == "Mars 5 Ultra"
+
+    # Filtered queries preserve original table row_index
+    by_ip = list_local_devices(appdata_dir=appdata_dir, query="192.0.2.20")
+    assert by_ip["device_count"] == 1
+    assert by_ip["devices"][0]["name"] == "Desk Mars"
+    assert by_ip["devices"][0]["row_index"] == 1
+
+    # Missing AppData returns empty result cleanly
+    missing = list_local_devices(appdata_dir=tmp_path / "does_not_exist")
+    assert missing == {"devices_file": None, "device_count": 0, "devices": []}

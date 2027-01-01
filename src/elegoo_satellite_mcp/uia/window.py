@@ -21,6 +21,7 @@ KNOWN_MODAL_CLASSES: Final[dict[str, str]] = {
     "DialogDeleteParts": "delete_confirm",
     "DialogVDTComplete": "export_complete",
     "CustomInfoDialog": "error_report",
+    "VoxNetManager::ManageDeviceDialog": "remote_print",
     "#32770": "file_dialog",
 }
 

@@ -409,3 +409,20 @@ def test_parse_french_and_chinese_uia_trees(tmp_path: Path) -> None:
     assert resolve_language_display_name("Português") == "Português"
     loaded_fr = load_catalog_for_language("Français", tmp_path)
     assert loaded_fr is not None and loaded_fr.language == "fr"
+
+
+def test_remote_printing_i18n_keys() -> None:
+    fr_cat = LocaleCatalog(
+        language="fr",
+        messages={
+            ("DialogSlicing", "Remote Printing"): "Impression à distance",
+            ("VoxNetManage", "Print Directly"): "Imprimer maintenant",
+            ("VoxCommons", "Print Now"): "Imprimer maintenant",
+            ("VoxNetManage", "Send Print"): "Envoyer pour imprimer",
+            ("VoxNetManage", "Send File Successfully"): "Fichier envoyé avec succès",
+        },
+    )
+    assert fr_cat.labels("label_remote_printing")[0] == "Impression à distance"
+    assert fr_cat.labels("remote_send_to_print")[0] == "Envoyer pour imprimer"
+    assert fr_cat.labels("remote_send_success")[0] == "Fichier envoyé avec succès"
+    assert fr_cat.button_candidates("Print Now")[0] == "Imprimer maintenant"

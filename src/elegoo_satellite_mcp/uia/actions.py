@@ -9,10 +9,14 @@ from pathlib import Path
 from typing import Any, Final
 
 from elegoo_satellite_mcp.config import AppConfig
+from elegoo_satellite_mcp.profiles.reader import list_local_devices
 from elegoo_satellite_mcp.types import (
     CavityCheckType,
     ImportPlacement,
+    NetworkDevice,
     PartAction,
+    RemoteNetworkMode,
+    RemotePrintMode,
     WindowMeta,
 )
 from elegoo_satellite_mcp.uia.i18n import (
@@ -22,7 +26,13 @@ from elegoo_satellite_mcp.uia.i18n import (
 )
 from elegoo_satellite_mcp.uia.qm import strip_label_colon
 from elegoo_satellite_mcp.uia.selectors import SELECTORS
-from elegoo_satellite_mcp.uia.state import _is_platform_tree_header, read_live_plate_state
+from elegoo_satellite_mcp.uia.state import (
+    _is_platform_tree_header,
+    parse_remote_print_dialog_tree,
+    read_live_plate_state,
+    read_live_status,
+    serialize_uia_subtree,
+)
 from elegoo_satellite_mcp.uia.window import (
     KNOWN_MODAL_CLASSES,
     NON_BLOCKING_PANEL_CLASSES,
@@ -105,6 +115,12 @@ def dismiss_modal_dialog(button_name: str = "") -> dict[str, Any]:
                     target_btn.GetInvokePattern().Invoke()
                     time.sleep(0.4)
                     return {"ok": True, "dismissed": True, "dialog": cls, "clicked": matched_lbl}
+            # Try explicit CloseBtn (e.g., VoxNetManager::ManageDeviceDialog) before generic QPushButton
+            explicit_close = _find_by_id_suffix(child, SELECTORS.remote_print_close_btn_suffix, max_depth=10)
+            if explicit_close is not None:
+                explicit_close.GetInvokePattern().Invoke()
+                time.sleep(0.4)
+                return {"ok": True, "dismissed": True, "dialog": cls, "clicked": "CloseBtn"}
             # Try titlebar close QPushButton first (e.g. DialogVDTComplete)
             close_btn = child.ButtonControl(searchDepth=7, ClassName="QPushButton")
             if close_btn.Exists(0.3, 0):
@@ -909,6 +925,523 @@ def export_sliced_file(
     }
 
 
+def remote_print_sliced_file(
+    config: AppConfig,
+    *,
+    device: str = "",
+    device_index: int | None = None,
+    mode: RemotePrintMode | str = "print_now",
+    network_mode: RemoteNetworkMode | str = "lan",
+    send: bool = True,
+    refresh: bool = False,
+    confirm_print_prompt: bool = True,
+    overwrite_existing: bool = False,
+    close_dialog: bool = True,
+    timeout_s: float = 120.0,
+) -> dict[str, Any]:
+    """Open SatelLite's ``Remote printing`` dialog, select a printer, and send/print over LAN or WAN.
+
+    Attaches seamlessly if ``VoxNetManager::ManageDeviceDialog`` is already open; otherwise
+    switches to the ``Preview`` tab and invokes ``NetworkSendingBtn`` (``Remote printing``).
+
+    Args:
+        config: Application configuration used to locate ``DeviceData/devices.json`` and catalogs.
+        device: Target printer name, model, serial number, or IP address. When omitted and
+            exactly one device is listed, that device is selected automatically.
+        device_index: Optional 0-based row index in the Remote Printing device table.
+        mode: Transfer action radio button: ``"print_now"`` (``Print now``) or
+            ``"send_only"`` (``Send file only``).
+        network_mode: Device list tab: ``"lan"`` (``LAN devices``) or ``"wan"`` (``WAN devices``).
+        send: When ``True``, clicks ``Send to print`` after selecting the device and mode.
+            When ``False``, performs a dry-run inspection and returns whether ``Send to print``
+            is enabled (i.e., the printer is idle and ready).
+        refresh: When ``True``, clicks the dialog's Refresh button before reading/selecting rows.
+        confirm_print_prompt: When ``True`` and SatelLite displays the pre-print preparation
+            confirmation modal (``Print Now``), confirms it automatically.
+        overwrite_existing: When ``True``, confirms overwrite prompts if a file with the same
+            name already exists on the printer.
+        close_dialog: Close ``ManageDeviceDialog`` when ``send=False`` or when a pre-send
+            error occurs on a dialog opened by this call.
+        timeout_s: Maximum seconds to wait for transfer/confirmation after clicking Send.
+
+    Returns:
+        Structured result dictionary detailing selection state, readiness, transfer status,
+        and any dialogs encountered.
+    """
+    mode_norm = mode.strip().lower()
+    if mode_norm not in ("print_now", "send_only"):
+        return {
+            "ok": False,
+            "error": f"Invalid mode '{mode}'. Must be 'print_now' or 'send_only'.",
+        }
+    net_norm = network_mode.strip().lower()
+    if net_norm not in ("lan", "wan"):
+        return {
+            "ok": False,
+            "error": f"Invalid network_mode '{network_mode}'. Must be 'lan' or 'wan'.",
+        }
+    if device_index is not None and device_index < 0:
+        return {"ok": False, "error": "device_index must be >= 0."}
+
+    ctrl, meta = find_main_window()
+    if ctrl is None or meta is None:
+        return {"ok": False, "running": False, "error": "ELEGOO SatelLite is not running."}
+
+    uipi = check_uipi_mismatch(meta["pid"])
+    if uipi:
+        return {"ok": False, "error": uipi}
+
+    ensure_restored(meta["hwnd"])
+    pid = meta["pid"]
+    catalog = resolve_active_catalog(config, main_ctrl=ctrl)
+
+    open_modals = inspect_open_dialogs(ctrl, pid)
+    blocking_other = [
+        d for d in open_modals if d.get("class_name") != SELECTORS.remote_print_dialog_class
+    ]
+    if blocking_other:
+        return {
+            "ok": False,
+            "error": (
+                "A blocking modal dialog is currently open in ELEGOO SatelLite. "
+                "Inspect `dialogs` and call `satellite_dismiss_dialog` first."
+            ),
+            "dialogs": blocking_other,
+        }
+
+    known_devices = list_local_devices(appdata_dir=config.satellite_appdata_dir)["devices"]
+    dlg = _find_remote_print_dialog(ctrl)
+    opened_by_call = False
+
+    if dlg is None:
+        slice_dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.slice_dock_id)
+        if not slice_dock.Exists(0.5, 0):
+            _switch_ribbon_tab(ctrl, SELECTORS.tab_preview, catalog=catalog)
+            slice_dock = ctrl.Control(searchDepth=5, AutomationId=SELECTORS.slice_dock_id)
+
+        remote_btn = ctrl.ButtonControl(searchDepth=14, AutomationId=SELECTORS.remote_print_btn_id)
+        if not remote_btn.Exists(0.4, 0) and slice_dock.Exists(0.5, 0):
+            by_suffix = _find_by_id_suffix(
+                slice_dock, SELECTORS.remote_print_btn_suffix, max_depth=12
+            )
+            if by_suffix is not None:
+                remote_btn = by_suffix
+            else:
+                found_btn, _ = _find_button_any(
+                    slice_dock, catalog.labels("label_remote_printing"), search_depth=12
+                )
+                if found_btn is not None:
+                    remote_btn = found_btn
+
+        if not remote_btn.Exists(0.4, 0):
+            return {
+                "ok": False,
+                "error": "'Remote printing' button is not available. Run satellite_slice first.",
+            }
+
+        tips_text = ""
+        if slice_dock.Exists(0.3, 0):
+            tips_ctrl = _find_by_id_suffix(
+                slice_dock, SELECTORS.remote_print_tips_suffix, max_depth=12
+            )
+            if tips_ctrl is not None:
+                tips_text = (tips_ctrl.Name or "").strip()
+
+        if not remote_btn.IsEnabled:
+            detail = f" ({tips_text})" if tips_text else ""
+            return {
+                "ok": False,
+                "error": f"'Remote printing' button is disabled on Preview tab{detail}.",
+                "tips": tips_text or None,
+            }
+
+        _invoke_async(remote_btn)
+        opened_by_call = True
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            time.sleep(0.3)
+            dlg = _find_remote_print_dialog(ctrl)
+            if dlg is not None:
+                break
+            err_modals = [
+                d
+                for d in inspect_open_dialogs(ctrl, pid)
+                if d.get("class_name") != SELECTORS.remote_print_dialog_class
+            ]
+            if err_modals:
+                return {
+                    "ok": False,
+                    "error": "A modal dialog appeared instead of the Remote Printing window.",
+                    "dialogs": err_modals,
+                }
+
+        if dlg is None:
+            return {
+                "ok": False,
+                "error": "Remote Printing dialog (VoxNetManager::ManageDeviceDialog) did not open.",
+            }
+
+    # 1. Switch LAN/WAN mode tab if requested
+    mode_suffix = (
+        SELECTORS.remote_print_lan_btn_suffix
+        if net_norm == "lan"
+        else SELECTORS.remote_print_wan_btn_suffix
+    )
+    mode_tab_btn = _find_by_id_suffix(dlg, mode_suffix, max_depth=12)
+    if mode_tab_btn is not None:
+        try:
+            if int(mode_tab_btn.GetTogglePattern().ToggleState) != 1:
+                mode_tab_btn.GetInvokePattern().Invoke()
+                time.sleep(0.5)
+        except Exception:
+            try:
+                mode_tab_btn.Click(simulateMove=False)
+                time.sleep(0.5)
+            except Exception:
+                pass
+
+    # 2. Optional refresh
+    if refresh:
+        refresh_btn = _find_by_id_suffix(dlg, SELECTORS.remote_print_refresh_btn_suffix, max_depth=12)
+        if refresh_btn is not None and refresh_btn.IsEnabled:
+            try:
+                refresh_btn.GetInvokePattern().Invoke()
+                time.sleep(1.5)
+            except Exception:
+                pass
+
+    # 3. Clear search filter and any pre-existing row selections
+    search_edit = _find_by_id_suffix(dlg, SELECTORS.remote_print_search_edit_suffix, max_depth=14)
+    if search_edit is not None:
+        try:
+            if search_edit.GetValuePattern().Value:
+                search_edit.GetValuePattern().SetValue("")
+                time.sleep(0.25)
+        except Exception:
+            pass
+
+    _clear_remote_device_selection(dlg)
+
+    table = _find_child_by_class(dlg, SELECTORS.remote_print_table_class, max_depth=12)
+    if table is None:
+        return {
+            "ok": False,
+            "error": "Device list table (VoxNetManager::DeviceListTableView) not found in Remote Printing dialog.",
+        }
+
+    rows = _get_remote_device_table_rows(table)
+    total_visible_rows = len(rows)
+
+    def _maybe_close_dialog(force_clear: bool = True) -> bool:
+        if force_clear:
+            _clear_remote_device_selection(dlg)
+            if search_edit is not None:
+                try:
+                    search_edit.GetValuePattern().SetValue("")
+                except Exception:
+                    pass
+        if close_dialog:
+            return _close_remote_print_dialog(dlg)
+        return False
+
+    if total_visible_rows == 0:
+        closed = _maybe_close_dialog(force_clear=False)
+        return {
+            "ok": False,
+            "sent": False,
+            "error": f"No devices found in Remote Printing ({net_norm.upper()}) list.",
+            "network_mode": net_norm,
+            "visible_row_count": 0,
+            "dialog_open": not closed,
+            "known_devices": known_devices,
+        }
+
+    # 4. Resolve and select the target device row
+    selected_device_meta: NetworkDevice | None = None
+    target_cell: Any | None = None
+
+    if device_index is not None:
+        if device_index >= total_visible_rows:
+            closed = _maybe_close_dialog(force_clear=False)
+            return {
+                "ok": False,
+                "sent": False,
+                "error": (
+                    f"device_index={device_index} is out of range for {total_visible_rows} visible "
+                    f"{net_norm.upper()} device(s)."
+                ),
+                "visible_row_count": total_visible_rows,
+                "dialog_open": not closed,
+                "known_devices": known_devices,
+            }
+        target_cell = rows[device_index][0]
+        if net_norm == "lan" and device_index < len(known_devices):
+            selected_device_meta = known_devices[device_index]
+    elif device.strip():
+        matched_known = _match_known_device(known_devices, device) if net_norm == "lan" else None
+        if matched_known is not None:
+            selected_device_meta = matched_known
+            if search_edit is not None and matched_known["name"]:
+                try:
+                    search_edit.GetValuePattern().SetValue(matched_known["name"])
+                    time.sleep(0.3)
+                    filtered_rows = _get_remote_device_table_rows(table)
+                    if len(filtered_rows) == 1:
+                        target_cell = filtered_rows[0][0]
+                    else:
+                        search_edit.GetValuePattern().SetValue("")
+                        time.sleep(0.25)
+                        rows = _get_remote_device_table_rows(table)
+                except Exception:
+                    pass
+            if target_cell is None and matched_known["row_index"] < len(rows):
+                target_cell = rows[matched_known["row_index"]][0]
+        else:
+            if search_edit is None:
+                closed = _maybe_close_dialog(force_clear=False)
+                return {
+                    "ok": False,
+                    "sent": False,
+                    "error": f"Device '{device}' not found in devices.json and search input is unavailable.",
+                    "dialog_open": not closed,
+                    "known_devices": known_devices,
+                }
+            search_edit.GetValuePattern().SetValue(device.strip())
+            time.sleep(0.35)
+            filtered_rows = _get_remote_device_table_rows(table)
+            if len(filtered_rows) == 1:
+                target_cell = filtered_rows[0][0]
+            else:
+                try:
+                    search_edit.GetValuePattern().SetValue("")
+                    time.sleep(0.2)
+                except Exception:
+                    pass
+                closed = _maybe_close_dialog(force_clear=False)
+                if len(filtered_rows) == 0:
+                    msg = f"No printer matching '{device}' found in Remote Printing ({net_norm.upper()}) list."
+                else:
+                    msg = (
+                        f"Multiple printers ({len(filtered_rows)}) matched '{device}'. "
+                        "Specify a more specific name, serial number, IP, or device_index."
+                    )
+                return {
+                    "ok": False,
+                    "sent": False,
+                    "error": msg,
+                    "network_mode": net_norm,
+                    "visible_row_count": total_visible_rows,
+                    "dialog_open": not closed,
+                    "known_devices": known_devices,
+                }
+    elif total_visible_rows == 1:
+        target_cell = rows[0][0]
+        if net_norm == "lan" and known_devices:
+            selected_device_meta = known_devices[0]
+    else:
+        if send:
+            closed = _maybe_close_dialog(force_clear=False)
+            return {
+                "ok": False,
+                "sent": False,
+                "error": (
+                    f"Multiple printers ({total_visible_rows}) are listed. Specify `device` "
+                    "(name, model, serial number, or IP) or `device_index` to choose a target."
+                ),
+                "network_mode": net_norm,
+                "visible_row_count": total_visible_rows,
+                "dialog_open": not closed,
+                "known_devices": known_devices,
+            }
+
+    # Click target device row checkbox if resolved
+    if target_cell is not None:
+        target_cell.Click(simulateMove=False)
+        time.sleep(0.35)
+        del_btn = _find_by_id_suffix(dlg, SELECTORS.remote_print_del_btn_suffix, max_depth=12)
+        if del_btn is not None and not del_btn.IsEnabled:
+            target_cell.Click(simulateMove=False)
+            time.sleep(0.35)
+
+    # 5. Select Print now vs Send file only radio button
+    radio_suffix = (
+        SELECTORS.remote_print_print_now_suffix
+        if mode_norm == "print_now"
+        else SELECTORS.remote_print_send_only_suffix
+    )
+    mode_radio = _find_by_id_suffix(dlg, radio_suffix, max_depth=12)
+    if mode_radio is not None:
+        try:
+            mode_radio.GetSelectionItemPattern().Select()
+        except Exception:
+            try:
+                mode_radio.GetInvokePattern().Invoke()
+            except Exception:
+                pass
+        time.sleep(0.25)
+
+    # Read structured dialog state
+    tree = serialize_uia_subtree(dlg, max_depth=12, max_nodes=450)
+    dialog_state = parse_remote_print_dialog_tree(tree) if tree is not None else {}
+
+    # 6. Dry-run inspection path (send=False)
+    if not send:
+        closed = _maybe_close_dialog(force_clear=True) if close_dialog else False
+        return {
+            "ok": True,
+            "sent": False,
+            "network_mode": net_norm,
+            "print_mode": mode_norm,
+            "selected_device": selected_device_meta,
+            "printer_ready": bool(dialog_state.get("send_enabled")),
+            "dialog_open": not closed,
+            "dialog_state": dialog_state,
+            "known_devices": known_devices,
+        }
+
+    # 7. Verify Send to print button is enabled before invoking
+    send_btn = _find_by_id_suffix(dlg, SELECTORS.remote_print_send_btn_suffix, max_depth=12)
+    if send_btn is None:
+        return {
+            "ok": False,
+            "sent": False,
+            "error": "'Send to print' button (SendFileBtn) not found in Remote Printing dialog.",
+            "dialog_state": dialog_state,
+        }
+
+    if not send_btn.IsEnabled:
+        closed = _maybe_close_dialog(force_clear=True) if (close_dialog and opened_by_call) else False
+        if not closed:
+            _clear_remote_device_selection(dlg)
+            if search_edit is not None:
+                try:
+                    search_edit.GetValuePattern().SetValue("")
+                except Exception:
+                    pass
+        return {
+            "ok": False,
+            "sent": False,
+            "error": (
+                "Selected printer cannot receive a print job right now ('Send to print' is disabled). "
+                "The printer may be busy/printing, offline, or incompatible with the sliced printer profile."
+            ),
+            "network_mode": net_norm,
+            "print_mode": mode_norm,
+            "selected_device": selected_device_meta,
+            "printer_ready": False,
+            "dialog_open": not closed,
+            "dialog_state": dialog_state,
+            "known_devices": known_devices,
+        }
+
+    # 8. Invoke Send to print and monitor transfer / confirmation dialogs
+    t0 = time.perf_counter()
+    _invoke_async(send_btn)
+
+    print_prompt_confirmed = False
+    overwrite_confirmed = False
+    deadline = time.time() + max(5.0, timeout_s)
+
+    while time.time() < deadline:
+        time.sleep(0.5)
+        modal_outcome = _handle_remote_print_modals(
+            ctrl,
+            pid,
+            catalog=catalog,
+            confirm_print_prompt=confirm_print_prompt,
+            overwrite_existing=overwrite_existing,
+        )
+        action_taken = modal_outcome.get("action")
+        if action_taken == "confirmed_print_prompt":
+            print_prompt_confirmed = True
+            continue
+        if action_taken == "confirmed_overwrite":
+            overwrite_confirmed = True
+            continue
+        if action_taken == "completed":
+            return {
+                "ok": True,
+                "sent": True,
+                "transfer_status": "completed",
+                "network_mode": net_norm,
+                "print_mode": mode_norm,
+                "selected_device": selected_device_meta,
+                "print_prompt_confirmed": print_prompt_confirmed,
+                "overwrite_confirmed": overwrite_confirmed,
+                "dialog_closed": _find_remote_print_dialog(ctrl) is None,
+                "message": modal_outcome.get("message"),
+                "elapsed_s": round(time.perf_counter() - t0, 2),
+            }
+        if action_taken in ("awaiting_confirmation", "error"):
+            return {
+                "ok": action_taken == "awaiting_confirmation",
+                "sent": False,
+                "awaiting_confirmation": action_taken == "awaiting_confirmation",
+                "error": modal_outcome.get("error"),
+                "message": modal_outcome.get("message"),
+                "network_mode": net_norm,
+                "print_mode": mode_norm,
+                "selected_device": selected_device_meta,
+                "dialogs": modal_outcome.get("dialogs"),
+                "elapsed_s": round(time.perf_counter() - t0, 2),
+            }
+
+        # Check if ManageDeviceDialog closed after sending
+        if _find_remote_print_dialog(ctrl) is None:
+            time.sleep(0.8)
+            post_outcome = _handle_remote_print_modals(
+                ctrl,
+                pid,
+                catalog=catalog,
+                confirm_print_prompt=confirm_print_prompt,
+                overwrite_existing=overwrite_existing,
+            )
+            post_act = post_outcome.get("action")
+            if post_act == "confirmed_print_prompt":
+                print_prompt_confirmed = True
+            elif post_act == "confirmed_overwrite":
+                overwrite_confirmed = True
+            elif post_act in ("awaiting_confirmation", "error"):
+                return {
+                    "ok": post_act == "awaiting_confirmation",
+                    "sent": False,
+                    "awaiting_confirmation": post_act == "awaiting_confirmation",
+                    "error": post_outcome.get("error"),
+                    "message": post_outcome.get("message"),
+                    "network_mode": net_norm,
+                    "print_mode": mode_norm,
+                    "selected_device": selected_device_meta,
+                    "dialogs": post_outcome.get("dialogs"),
+                    "elapsed_s": round(time.perf_counter() - t0, 2),
+                }
+
+            live_status = read_live_status(config)
+            return {
+                "ok": True,
+                "sent": True,
+                "transfer_status": "completed" if post_act == "completed" else "sent",
+                "network_mode": net_norm,
+                "print_mode": mode_norm,
+                "selected_device": selected_device_meta,
+                "print_prompt_confirmed": print_prompt_confirmed,
+                "overwrite_confirmed": overwrite_confirmed,
+                "dialog_closed": True,
+                "active_tab": live_status.get("active_tab"),
+                "elapsed_s": round(time.perf_counter() - t0, 2),
+            }
+
+    return {
+        "ok": False,
+        "sent": True,
+        "error": f"Timed out after {timeout_s}s waiting for remote print transfer to finish.",
+        "network_mode": net_norm,
+        "print_mode": mode_norm,
+        "selected_device": selected_device_meta,
+        "dialog_open": _find_remote_print_dialog(ctrl) is not None,
+        "dialogs": inspect_open_dialogs(ctrl, pid),
+    }
+
+
 def save_project_file(
     output_path: str | None = None,
     *,
@@ -1598,6 +2131,234 @@ def _find_all_by_class(root_ctrl: Any, class_name: str, *, max_depth: int = 16) 
     return matches
 
 
+def _find_remote_print_dialog(main_ctrl: Any) -> Any | None:
+    """Locate an open ``VoxNetManager::ManageDeviceDialog`` under ``main_ctrl`` or top-level."""
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    dlg = main_ctrl.WindowControl(searchDepth=3, ClassName=SELECTORS.remote_print_dialog_class)
+    if dlg.Exists(0.15, 0):
+        return dlg
+    for hw in enumerate_satellite_hwnds():
+        if hw["class_name"] == SELECTORS.remote_print_dialog_class:
+            try:
+                ctrl = auto.ControlFromHandle(hw["hwnd"])
+                if ctrl is not None:
+                    return ctrl
+            except Exception:
+                continue
+    return None
+
+
+def _close_remote_print_dialog(dlg: Any) -> bool:
+    """Close ``VoxNetManager::ManageDeviceDialog`` via its ``CloseBtn`` or Escape."""
+    close_btn = _find_by_id_suffix(dlg, SELECTORS.remote_print_close_btn_suffix, max_depth=12)
+    if close_btn is not None:
+        try:
+            close_btn.GetInvokePattern().Invoke()
+            time.sleep(0.35)
+            return True
+        except Exception:
+            pass
+    try:
+        dlg.SendKeys("{Esc}")
+        time.sleep(0.35)
+        return True
+    except Exception:
+        return False
+
+
+def _clear_remote_device_selection(dlg: Any) -> None:
+    """Uncheck any currently selected rows in ``VoxNetManager::ManageDeviceDialog``."""
+    del_btn = _find_by_id_suffix(dlg, SELECTORS.remote_print_del_btn_suffix, max_depth=12)
+    all_chk = _find_by_id_suffix(dlg, SELECTORS.remote_print_all_chk_suffix, max_depth=12)
+    if del_btn is None or not del_btn.IsEnabled or all_chk is None:
+        return
+    try:
+        state = int(all_chk.GetTogglePattern().ToggleState)
+        if state == 1:
+            all_chk.GetTogglePattern().Toggle()
+            time.sleep(0.25)
+        else:
+            # Partial selection: toggle All ON then OFF to guarantee 0 checked rows
+            all_chk.GetTogglePattern().Toggle()
+            time.sleep(0.2)
+            all_chk.GetTogglePattern().Toggle()
+            time.sleep(0.25)
+    except Exception:
+        pass
+
+
+def _get_remote_device_table_rows(table_ctrl: Any) -> list[list[Any]]:
+    """Group ``DataItemControl`` cells inside ``DeviceListTableView`` into ordered rows."""
+    rows_map: dict[int, list[tuple[int, Any]]] = {}
+    try:
+        children = table_ctrl.GetChildren()
+    except Exception:
+        return []
+    for ch in children:
+        try:
+            if ch.ControlTypeName != "DataItemControl":
+                continue
+            gi = ch.GetGridItemPattern()
+            rows_map.setdefault(int(gi.Row), []).append((int(gi.Column), ch))
+        except Exception:
+            continue
+    return [
+        [cell for _, cell in sorted(rows_map[r], key=lambda item: item[0])]
+        for r in sorted(rows_map)
+    ]
+
+
+def _match_known_device(devices: Sequence[NetworkDevice], query: str) -> NetworkDevice | None:
+    """Match a device query against ``devices.json`` entries by exact then substring match."""
+    needle = query.strip().lower()
+    if not needle:
+        return None
+    fields = ("name", "serial_number", "ip", "device_id", "model")
+    for dev in devices:
+        for field in fields:
+            if dev[field].lower() == needle:
+                return dev
+    matches = [
+        dev for dev in devices if any(needle in dev[field].lower() for field in fields)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _text_matches_any(haystack: str, candidates: Sequence[str]) -> bool:
+    """Return ``True`` if any non-empty candidate substring appears case-insensitively in ``haystack``."""
+    low = haystack.lower()
+    for cand in candidates:
+        clean = cand.strip().lower()
+        if not clean:
+            continue
+        # Strip Qt printf placeholders like %1 before matching
+        prefix = clean.split("%1", 1)[0].strip()
+        if prefix and prefix in low:
+            return True
+    return False
+
+
+def _handle_remote_print_modals(
+    main_ctrl: Any,
+    pid: int,
+    *,
+    catalog: LocaleCatalog,
+    confirm_print_prompt: bool,
+    overwrite_existing: bool,
+) -> dict[str, Any]:
+    """Inspect and handle confirmation, overwrite, success, or error modals during remote print."""
+    other_modals = [
+        d
+        for d in inspect_open_dialogs(main_ctrl, pid)
+        if d.get("class_name") != SELECTORS.remote_print_dialog_class
+    ]
+    if not other_modals:
+        return {"action": "none"}
+
+    modal = other_modals[0]
+    body_text = " ".join(
+        part for part in (modal.get("title", ""), modal.get("text", "")) if part
+    ).strip()
+    buttons = modal.get("buttons", [])
+    buttons_lower = {b.strip().lower() for b in buttons}
+
+    # 1. Success toast / completion dialog
+    if _text_matches_any(body_text, catalog.labels("remote_send_success")):
+        ok_labels = (*catalog.labels("btn_ok"), *catalog.labels("btn_confirm"))
+        _click_child_modal_button(main_ctrl, ok_labels)
+        return {"action": "completed", "message": body_text}
+
+    # 2. Overwrite existing file prompt
+    if _text_matches_any(body_text, catalog.labels("remote_overwrite_prompt")) or "overwrite" in body_text.lower():
+        if overwrite_existing:
+            yes_labels = (
+                *catalog.labels("btn_yes"),
+                *catalog.labels("btn_ok"),
+                *catalog.labels("btn_confirm"),
+            )
+            if _click_child_modal_button(main_ctrl, yes_labels):
+                return {"action": "confirmed_overwrite"}
+        return {
+            "action": "error",
+            "error": (
+                "A file with the same name already exists on the printer. "
+                "Pass overwrite_existing=True to overwrite or dismiss the dialog manually."
+            ),
+            "dialogs": other_modals,
+        }
+
+    # 3. Pre-print preparation confirmation prompt ("Print Now")
+    print_now_labels = catalog.labels("remote_print_now")
+    has_print_now_btn = any(lbl.lower() in buttons_lower for lbl in print_now_labels)
+    is_prep_prompt = has_print_now_btn or _text_matches_any(
+        body_text, catalog.labels("remote_prep_prompt")
+    )
+    if is_prep_prompt:
+        if confirm_print_prompt:
+            confirm_labels = (
+                *print_now_labels,
+                *catalog.labels("btn_ok"),
+                *catalog.labels("btn_yes"),
+                *catalog.labels("btn_confirm"),
+            )
+            if _click_child_modal_button(main_ctrl, confirm_labels):
+                return {"action": "confirmed_print_prompt"}
+        return {
+            "action": "awaiting_confirmation",
+            "message": (
+                "SatelLite is awaiting pre-print confirmation. Confirm the build plate and "
+                "release film are ready, then call satellite_dismiss_dialog(button_name='Print Now')."
+            ),
+            "dialogs": other_modals,
+        }
+
+    # 4. Any error, busy, or unexpected modal
+    return {
+        "action": "error",
+        "error": f"Remote printing was interrupted by a dialog: {body_text or modal.get('class_name')}",
+        "dialogs": other_modals,
+    }
+
+
+def _click_child_modal_button(main_ctrl: Any, candidate_labels: Sequence[str]) -> bool:
+    """Click the first matching button inside an open non-ManageDeviceDialog modal."""
+    import uiautomation as auto  # type: ignore[import-untyped]
+
+    for child in main_ctrl.GetChildren():
+        try:
+            cls = child.ClassName or ""
+            if (
+                cls == "MainWindowFrame"
+                or cls in NON_BLOCKING_PANEL_CLASSES
+                or cls == SELECTORS.remote_print_dialog_class
+            ):
+                continue
+            if child.ControlTypeName == "WindowControl":
+                btn, _ = _find_button_any(child, candidate_labels, search_depth=10)
+                if btn is not None and btn.IsEnabled:
+                    btn.GetInvokePattern().Invoke()
+                    time.sleep(0.4)
+                    return True
+        except Exception:
+            continue
+
+    # Fallback: check top-level modal windows owned by SatelLite (excluding ManageDeviceDialog)
+    for hw in enumerate_satellite_hwnds():
+        if hw["class_name"] in KNOWN_MODAL_CLASSES and hw["class_name"] != SELECTORS.remote_print_dialog_class:
+            try:
+                dlg = auto.ControlFromHandle(hw["hwnd"])
+                if dlg is not None:
+                    btn, _ = _find_button_any(dlg, candidate_labels, search_depth=8)
+                    if btn is not None and btn.IsEnabled:
+                        btn.GetInvokePattern().Invoke()
+                        time.sleep(0.4)
+                        return True
+            except Exception:
+                continue
+    return False
+
+
 def _find_by_id_suffix(root_ctrl: Any, suffix: str, *, max_depth: int = 16) -> Any | None:
     """Return the first descendant UIA control whose ``AutomationId`` ends with ``suffix``."""
     for c in _walk_descendants(root_ctrl, max_depth=max_depth):
@@ -1619,6 +2380,7 @@ __all__ = [
     "import_model_file",
     "manage_plate_parts",
     "orient_and_arrange_parts",
+    "remote_print_sliced_file",
     "run_cavity_check",
     "save_project_file",
     "select_printer_profile",

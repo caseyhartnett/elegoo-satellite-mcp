@@ -60,6 +60,12 @@ PreferenceSection: TypeAlias = Literal["all", "general", "display", "advanced"]
 CalibrationModelSource: TypeAlias = Literal["default", "object_list"]
 """Model source radio options in SatelLite's Resin Calibration dialog."""
 
+RemotePrintMode: TypeAlias = Literal["print_now", "send_only"]
+"""Transfer action modes in SatelLite's Remote Printing dialog."""
+
+RemoteNetworkMode: TypeAlias = Literal["lan", "wan"]
+"""Device list tabs in SatelLite's Remote Printing dialog."""
+
 ScalarValue: TypeAlias = bool | int | float | str
 """Coerced scalar value parsed from UVtools plain-text key-value output."""
 
@@ -147,6 +153,40 @@ class ProfileListResult(TypedDict):
     matched_count: int
     returned_count: int
     profiles: list[MaterialProfile]
+
+
+class NetworkDevice(TypedDict):
+    """Configured LAN printer entry parsed from SatelLite's `DeviceData/devices.json`."""
+
+    row_index: int
+    serial_number: str
+    name: str
+    brand: str
+    model: str
+    ip: str
+    device_id: str
+
+
+class DeviceListResult(TypedDict):
+    """Response payload returned by `list_local_devices`."""
+
+    devices_file: str | None
+    device_count: int
+    devices: list[NetworkDevice]
+
+
+class RemotePrintDialogState(TypedDict):
+    """Structured state parsed from SatelLite's `VoxNetManager::ManageDeviceDialog`."""
+
+    open: bool
+    network_mode: RemoteNetworkMode | None
+    print_mode: RemotePrintMode | None
+    search_query: str
+    visible_row_count: int
+    all_selected: bool
+    selection_active: bool
+    send_enabled: bool
+    send_button_label: str
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +342,7 @@ __all__ = [
     "CavityCheckState",
     "CavityCheckType",
     "CavityEntry",
+    "DeviceListResult",
     "DialogInfo",
     "ImportPlacement",
     "IssueBucket",
@@ -312,6 +353,7 @@ __all__ = [
     "MeasureType",
     "MergeSplitAction",
     "ModelsScope",
+    "NetworkDevice",
     "PartAction",
     "PixelSizeUm",
     "PlateParts",
@@ -321,6 +363,9 @@ __all__ = [
     "ProfileListResult",
     "ProfileOrigin",
     "ProfileSourceFilter",
+    "RemoteNetworkMode",
+    "RemotePrintDialogState",
+    "RemotePrintMode",
     "ResolutionPx",
     "ScalarValue",
     "SliceIssueEntry",

@@ -10,11 +10,12 @@ from pydantic import Field
 
 from elegoo_satellite_mcp import __version__
 from elegoo_satellite_mcp.config import AppConfig
-from elegoo_satellite_mcp.profiles.reader import list_local_profiles
+from elegoo_satellite_mcp.profiles.reader import list_local_devices, list_local_profiles
 from elegoo_satellite_mcp.types import (
     BooleanOperation,
     CalibrationModelSource,
     CavityCheckType,
+    DeviceListResult,
     ImportPlacement,
     LabelAlignment,
     LabelDirection,
@@ -25,6 +26,8 @@ from elegoo_satellite_mcp.types import (
     PreferenceSection,
     ProfileListResult,
     ProfileSourceFilter,
+    RemoteNetworkMode,
+    RemotePrintMode,
     TransformMode,
 )
 from elegoo_satellite_mcp.uia.actions import (
@@ -34,6 +37,7 @@ from elegoo_satellite_mcp.uia.actions import (
     import_model_file,
     manage_plate_parts,
     orient_and_arrange_parts,
+    remote_print_sliced_file,
     run_cavity_check,
     save_project_file,
     select_printer_profile,
@@ -93,12 +97,13 @@ DESTRUCTIVE_ANNOTATIONS: Final[ToolAnnotations] = ToolAnnotations(
 def create_mcp_server(config: AppConfig | None = None) -> MCPServer:
     """Create and configure the ``elegoo-satellite-mcp`` :class:`MCPServer` instance.
 
-    Registers all 39 MCP tools across three layers:
-    - Layer 1A: Read-only SatelLite UIA inspection, offline profile search, device details,
-      and screenshots.
+    Registers all 41 MCP tools across three layers:
+    - Layer 1A: Read-only SatelLite UIA inspection, offline profile/device search, device
+      details, and screenshots.
     - Layer 1B: Modal-safe SatelLite GUI macro actions (launch, import, transform, duplicate,
       orient/arrange, hollow, holes, repair, cut, boolean, merge/split, label, measure,
-      collision/cavity checks, live slice & support advanced settings, slice, export, save).
+      collision/cavity checks, live slice & support advanced settings, slice, export,
+      remote printing, save).
     - Layer 2: Optional ``UVtoolsCmd`` offline slice inspection, analysis, repair,
       parameter patching, and format conversion.
 
@@ -204,6 +209,24 @@ def create_mcp_server(config: AppConfig | None = None) -> MCPServer:
             source_filter=source,
             limit=limit,
         )
+
+    @mcp.tool(
+        annotations=READ_ONLY_ANNOTATIONS,
+        description=(
+            "List configured LAN printers from ELEGOO SatelLite's local DeviceData/devices.json "
+            "offline (returns row_index, name, brand, model, serial_number, and IP address)."
+        ),
+    )
+    async def satellite_list_devices(
+        query: Annotated[
+            str,
+            Field(
+                description="Optional case-insensitive substring matched against printer name, model, serial number, or IP.",
+            ),
+        ] = "",
+    ) -> DeviceListResult:
+        """List configured LAN printers saved in SatelLite's local device registry."""
+        return list_local_devices(appdata_dir=cfg.satellite_appdata_dir, query=query)
 
     @mcp.tool(
         annotations=READ_ONLY_ANNOTATIONS,
@@ -601,6 +624,91 @@ def create_mcp_server(config: AppConfig | None = None) -> MCPServer:
             overwrite=overwrite,
             timeout_s=timeout_s,
             worker_timeout_s=timeout_s + 15.0,
+        )
+
+    @mcp.tool(
+        annotations=DESTRUCTIVE_ANNOTATIONS,
+        description=(
+            "Open SatelLite's 'Remote printing' dialog from the Preview tab (or reuse it if already open), "
+            "select a LAN or WAN printer by name/model/SN/IP/index, choose 'print_now' or 'send_only', "
+            "and click 'Send to print' (or pass send=False to dry-run and check printer readiness)."
+        ),
+    )
+    async def satellite_remote_print(
+        device: Annotated[
+            str,
+            Field(
+                description=(
+                    "Target printer name, model, serial number, or IP (e.g., 'Resin One', "
+                    "'Saturn 4 Ultra 16K'). Omit when only one printer is listed to auto-select it."
+                ),
+            ),
+        ] = "",
+        device_index: Annotated[
+            int | None,
+            Field(
+                ge=0,
+                description="Optional 0-based row index in the Remote Printing device table.",
+            ),
+        ] = None,
+        mode: Annotated[
+            RemotePrintMode,
+            Field(description="Remote transfer mode: 'print_now' (Print now) or 'send_only' (Send file only)."),
+        ] = "print_now",
+        network_mode: Annotated[
+            RemoteNetworkMode,
+            Field(description="Device list tab to use: 'lan' (LAN devices) or 'wan' (WAN devices)."),
+        ] = "lan",
+        send: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Click 'Send to print' after selecting the device and mode. Set False to dry-run "
+                    "and inspect whether 'Send to print' is enabled (printer idle and ready)."
+                ),
+            ),
+        ] = True,
+        refresh: Annotated[
+            bool,
+            Field(description="Click the Remote Printing dialog's Refresh button before reading devices."),
+        ] = False,
+        confirm_print_prompt: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Automatically confirm SatelLite's pre-print preparation prompt ('Print Now') "
+                    "when mode='print_now'. Set False to pause and inspect the confirmation dialog."
+                ),
+            ),
+        ] = True,
+        overwrite_existing: Annotated[
+            bool,
+            Field(description="Automatically overwrite if a file with the same name already exists on the printer."),
+        ] = False,
+        close_dialog: Annotated[
+            bool,
+            Field(description="Close the Remote Printing dialog afterwards when send=False or on pre-send errors."),
+        ] = True,
+        timeout_s: Annotated[
+            float,
+            Field(gt=0, description="Maximum seconds to wait for remote file transfer/confirmation."),
+        ] = 120.0,
+    ) -> dict[str, Any]:
+        """Select a printer in SatelLite's Remote Printing dialog and send/start the print job."""
+        return await uia_worker.run(
+            remote_print_sliced_file,
+            cfg,
+            device=device,
+            device_index=device_index,
+            mode=mode,
+            network_mode=network_mode,
+            send=send,
+            refresh=refresh,
+            confirm_print_prompt=confirm_print_prompt,
+            overwrite_existing=overwrite_existing,
+            close_dialog=close_dialog,
+            timeout_s=timeout_s,
+            worker_timeout_s=(timeout_s + 15.0) if send else 45.0,
         )
 
     @mcp.tool(

@@ -18,6 +18,9 @@ from elegoo_satellite_mcp.types import (
     CavityEntry,
     LanguageSetting,
     PlateState,
+    RemoteNetworkMode,
+    RemotePrintDialogState,
+    RemotePrintMode,
     UIAControlNode,
 )
 from elegoo_satellite_mcp.uia.i18n import (
@@ -638,6 +641,94 @@ def parse_device_detail_tree(root_tree: Mapping[str, Any]) -> dict[str, Any]:
         raw = str(n.get("value") if n.get("value") is not None else n.get("name") or "").strip()
         result[key] = raw
     return result
+
+
+def parse_remote_print_dialog_tree(root_tree: Mapping[str, Any]) -> RemotePrintDialogState:
+    """Parse live state from SatelLite's ``VoxNetManager::ManageDeviceDialog`` tree.
+
+    Args:
+        root_tree: Serialized UIA tree containing ``VoxNetManager::ManageDeviceDialog``.
+
+    Returns:
+        Structured :class:`~elegoo_satellite_mcp.types.RemotePrintDialogState` snapshot.
+    """
+    dlg = _find_first(root_tree, class_name=SELECTORS.remote_print_dialog_class)
+    if dlg is None:
+        return {
+            "open": False,
+            "network_mode": None,
+            "print_mode": None,
+            "search_query": "",
+            "visible_row_count": 0,
+            "all_selected": False,
+            "selection_active": False,
+            "send_enabled": False,
+            "send_button_label": "",
+        }
+
+    nodes: list[Mapping[str, Any]] = []
+    _flatten(dlg, nodes)
+
+    network_mode: RemoteNetworkMode | None = None
+    print_mode: RemotePrintMode | None = None
+    search_query = ""
+    all_selected = False
+    selection_active = False
+    send_enabled = False
+    send_button_label = ""
+
+    for n in nodes:
+        aid = str(n.get("automation_id") or "")
+        if aid.endswith(SELECTORS.remote_print_lan_btn_suffix):
+            if n.get("toggle_state") == 1:
+                network_mode = "lan"
+        elif aid.endswith(SELECTORS.remote_print_wan_btn_suffix):
+            if n.get("toggle_state") == 1:
+                network_mode = "wan"
+        elif aid.endswith(SELECTORS.remote_print_print_now_suffix):
+            if n.get("is_selected"):
+                print_mode = "print_now"
+        elif aid.endswith(SELECTORS.remote_print_send_only_suffix):
+            if n.get("is_selected"):
+                print_mode = "send_only"
+        elif aid.endswith(SELECTORS.remote_print_search_edit_suffix):
+            search_query = str(n.get("value") or "")
+        elif aid.endswith(SELECTORS.remote_print_all_chk_suffix):
+            all_selected = bool(n.get("toggle_state"))
+        elif aid.endswith(SELECTORS.remote_print_del_btn_suffix):
+            selection_active = bool(n.get("is_enabled"))
+        elif aid.endswith(SELECTORS.remote_print_send_btn_suffix):
+            send_enabled = bool(n.get("is_enabled"))
+            send_button_label = str(n.get("name") or "").strip()
+
+    visible_row_count = 0
+    table = _find_first(dlg, class_name=SELECTORS.remote_print_table_class)
+    if table is not None:
+        data_items = [
+            ch for ch in table.get("children", []) if ch.get("control_type") == "DataItemControl"
+        ]
+        row_bands: set[tuple[int, int]] = set()
+        for item in data_items:
+            rect = item.get("rect")
+            if isinstance(rect, list) and len(rect) == 4 and rect[3] > rect[1]:
+                row_bands.add((int(rect[1]), int(rect[3])))
+        if row_bands:
+            visible_row_count = len(row_bands)
+        elif data_items:
+            # Fallback for synthetic fixtures without bounding rects
+            visible_row_count = max(1, len({str(i.get("row", idx)) for idx, i in enumerate(data_items)}))
+
+    return {
+        "open": True,
+        "network_mode": network_mode,
+        "print_mode": print_mode,
+        "search_query": search_query,
+        "visible_row_count": visible_row_count,
+        "all_selected": all_selected,
+        "selection_active": selection_active,
+        "send_enabled": send_enabled,
+        "send_button_label": send_button_label,
+    }
 
 
 def parse_measure_tree(
@@ -1612,6 +1703,7 @@ __all__ = [
     "parse_measure_tree",
     "parse_plate_state_tree",
     "parse_preferences_page_tree",
+    "parse_remote_print_dialog_tree",
     "parse_repair_report_tree",
     "parse_resin_calibration_tree",
     "parse_slice_settings_tree",
